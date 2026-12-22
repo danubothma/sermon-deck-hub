@@ -55,7 +55,7 @@ const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const unesc = s => s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (m, e) =>
   e[0] !== '#' ? ENT[e] ?? m : String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : +e.slice(1)));
 
-function parseXml(s) {
+export function parseXml(s) {
   const root = { n: '', a: {}, c: [] }, st = [root];
   const re = /<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
   for (let m; (m = re.exec(s));) {
@@ -71,8 +71,8 @@ function parseXml(s) {
   }
   return root;
 }
-const kid = (e, n) => e?.c.find(x => x.n === n);
-function* walk(e, name, stop = []) {
+export const kid = (e, n) => e?.c.find(x => x.n === n);
+export function* walk(e, name, stop = []) {
   for (const x of e.c) {
     if (typeof x === 'string' || x.n === 'mc:Fallback' || stop.includes(x.n)) continue;
     if (x.n === name) yield x;
@@ -123,7 +123,7 @@ export function mark(notes, how) {
 // ---------------------------------------------------------------- plan
 const REF = /^\s*(?:[1-3]\s?)?[A-ZÀ-Ýa-zà-ÿ]+(?: [A-ZÀ-Ýa-zà-ÿ]+)?\s+\d+(?::\d+(?:\s*[-–]\s*\d+)?(?:\s*,\s*\d+(?:\s*[-–]\s*\d+)?)*)?(?:\s+[A-Z0-9]{2,6})?\s*$/;
 export const LONG = 320;
-const isRef = t => REF.test(t) && t.length <= 40;
+export const isRef = t => REF.test(t) && t.length <= 40;
 const allBold = runs => runs.every(([t, b]) => b || !t.trim());
 const numbered = t => /^\d+\.\s+\S/.test(t);
 const LIST = /^\s*(\S{1,3})\s*[—–-]\s*(\S.*)$/;
@@ -182,7 +182,7 @@ export function classify(paras) {
   return out;
 }
 
-const norm = s => s.toLowerCase().replaceAll('&', 'en').replace(/[^a-zà-ÿ0-9]+/g, ' ').trim();
+export const norm = s => s.toLowerCase().replaceAll('&', 'en').replace(/[^a-zà-ÿ0-9]+/g, ' ').trim();
 export function plan(notes, series) {
   const slides = classify(notes.paras), W = series.week_titles;
   if (W) {
@@ -349,8 +349,8 @@ export class Layout {
     const d = s[k];
     if (k === 'scripture') {
       const v = sl.blocks.slice(1);
-      return { d, group: k, gap: d.gap ?? 36, valign: 'top', blocks: [[P(runs(sl.blocks[0], 'head', d.ref_size, d.ref_colour))],
-        ...(v.length ? [v.map(q => P(runs(q, 'body', d.size, d.colour, true)))] : [])] };
+      return { d, group: k, gap: d.gap ?? 36, valign: 'top', blocks: [[P(runs(sl.blocks[0], 'head', d.ref_size, d.ref_colour), d.align)],
+        ...(v.length ? [v.map(q => P(runs(q, 'body', d.size, d.colour, true), d.align))] : [])] };
     }
     const ps = sl.blocks.map(q => P(runs(q, 'body', d.size, d.colour, true), d.align ?? 'ctr'));
     return { d, group: 'statement', gap: d.gap ?? 0, valign: 'mid', blocks: d.gap ? ps.map(p => [p]) : [ps] };
@@ -399,19 +399,27 @@ export class Layout {
 const xesc = s => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 function boxXml(L, id, b) {
-  const R = Math.round, name = { head: L.s.fonts.head.family, body: L.s.fonts.body.family };
+  const R = Math.round, emu = L.s.emu ?? PX, k = emu / PX, name = { head: L.s.fonts.head.family, body: L.s.fonts.body.family };
   const paras = b.paras.map(p => {
     const rs = p.runs.map(([t, fam, sz, col, bold]) => {
-      const spc = L.spc[fam] ? ` spc="${R(L.spc[fam] * sz * 100)}"` : '', f = name[fam];
-      return `<a:r><a:rPr lang="af-ZA" sz="${R(sz * 100)}"${spc}${bold ? ' b="1"' : ''}><a:solidFill><a:srgbClr val="${L.col(col)}"/></a:solidFill>`
+      const spc = L.spc[fam] ? ` spc="${R(L.spc[fam] * sz * k * 100)}"` : '', f = name[fam];
+      return `<a:r><a:rPr lang="af-ZA" sz="${R(sz * k * 100)}"${spc}${bold ? ' b="1"' : ''}><a:solidFill><a:srgbClr val="${L.col(col)}"/></a:solidFill>`
         + `<a:latin typeface="${f}"/><a:ea typeface="${f}"/><a:cs typeface="${f}"/><a:sym typeface="${f}"/></a:rPr><a:t>${xesc(t)}</a:t></a:r>`;
     }).join('');
-    return `<a:p><a:pPr algn="${p.align}"><a:lnSpc><a:spcPts val="${R(L.pitch(p) * 100)}"/></a:lnSpc><a:spcBef><a:spcPct val="0"/></a:spcBef></a:pPr>${rs}</a:p>`;
+    return `<a:p><a:pPr algn="${p.align}"><a:lnSpc><a:spcPts val="${R(L.pitch(p) * k * 100)}"/></a:lnSpc><a:spcBef><a:spcPct val="0"/></a:spcBef></a:pPr>${rs}</a:p>`;
   }).join('');
   return `<p:sp><p:nvSpPr><p:cNvPr name="TextBox ${id}" id="${id}"/><p:cNvSpPr txBox="true"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm rot="0">`
-    + `<a:off x="${R(b.x * PX)}" y="${R(b.y * PX)}"/><a:ext cx="${R(b.w * PX)}" cy="${R(b.h * PX)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>`
+    + `<a:off x="${R(b.x * emu)}" y="${R(b.y * emu)}"/><a:ext cx="${R(b.w * emu)}" cy="${R(b.h * emu)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>`
     + `<p:txBody><a:bodyPr anchor="t" rtlCol="false" tIns="0" lIns="0" bIns="0" rIns="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`;
 }
+
+/** Takes the sample words off a template slide. A shape with a fill of its own stays, empty. */
+export const stripText = x => x.replace(/<p:sp[ >][\s\S]*?<\/p:sp>/g, sp => {
+  const own = sp.match(/<p:cNvSpPr[^>]* txBox="(?:true|1)"/) || /<p:ph(?![^>]*type="(?:sldNum|ftr|dt|pic)")/.test(sp);
+  const look = (sp.match(/<p:spPr[\s\S]*?<\/p:spPr>/)?.[0] ?? '').replace(/<a:ln[ >][\s\S]*?<\/a:ln>/g, '');
+  if (own && !/<a:(?:solid|grad|blip|patt)Fill/.test(look)) return '';
+  return own || sp.includes('<a:t>') ? sp.replace(/<a:(r|br|fld)(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/a:\1>)/g, '') : sp;
+});
 
 export async function makePptx(template, layout, slides) {
   const files = await unzip(template), get = n => dec.decode(files.get(n)), put = (n, s) => files.set(n, enc.encode(s));
@@ -424,7 +432,7 @@ export async function makePptx(template, layout, slides) {
   S.forEach((s, i) => {
     let x = src[s.tpl].xml;
     if (s.boxes) {
-      x = x.replace(/<p:sp><p:nvSpPr><p:cNvPr name="TextBox[^"]*" id="\d+"\/><p:cNvSpPr txBox="true"\/>[\s\S]*?<\/p:sp>/g, '');
+      x = stripText(x).replace(/<p:timing(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/p:timing>)/, '');
       const id = Math.max(...[...x.matchAll(/ id="(\d+)"/g)].map(m => +m[1])) + 1;
       x = x.replace('</p:spTree>', () => s.boxes.map((b, k) => boxXml(layout, id + k, b)).join('') + '</p:spTree>');
     }
@@ -432,7 +440,7 @@ export async function makePptx(template, layout, slides) {
   });
   const each = f => S.map((_, i) => f(i + 1)).join(''), P = 'ppt/presentation.xml', R = 'ppt/_rels/presentation.xml.rels', C = '[Content_Types].xml';
   put(P, get(P).replace(/<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>/, `<p:sldIdLst>${each(k => `<p:sldId id="${255 + k}" r:id="rIdS${k}"/>`)}</p:sldIdLst>`));
-  put(R, get(R).replace(/<Relationship [^>]*Target="slides\/slide\d+\.xml"[^>]*\/>/g, '').replace('</Relationships>',
+  put(R, get(R).replace(/<Relationship [^>]*Target="(?:\/ppt\/)?slides\/slide\d+\.xml"[^>]*\/>/g, '').replace('</Relationships>',
     each(k => `<Relationship Id="rIdS${k}" Target="slides/slide${k}.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide"/>`) + '</Relationships>'));
   const types = get(C).replace(/<Override [^>]*PartName="\/ppt\/slides\/slide\d+\.xml"[^>]*\/>/g, '').replace('</Types>',
     each(k => `<Override ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml" PartName="/ppt/slides/slide${k}.xml"/>`) + '</Types>');
