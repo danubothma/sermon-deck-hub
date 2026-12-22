@@ -57,7 +57,7 @@ async function tiles(chosen) {
     return el('label', {}, img, el('input', { type: 'radio', name: 'series', value: s.slug, checked: chosen ? s.slug === chosen : !i }), s.name, s.setup ? el('small', { textContent: 'Only on this computer' }) : null);
   };
   $('series').replaceChildren(...index.map(tile), ...added.map(t => el('div', { className: 'tile' }, tile({ ...t, name: t.series.name, cover: t.series.cover }, 1),
-    el('div', {}, button('Change', () => openTemplate(t.file, t), 'quiet'), button('Remove', async () => {
+    el('div', {}, button('Change', () => openTemplate(t.template, t), 'quiet'), button('Remove', async () => {
       if (!confirm(`Remove the template "${t.series.name}" from this computer?`)) return;
       await templates('readwrite', s => s.delete(t.slug)); own.delete(t.slug); if (series?.slug === t.slug) series = null; tiles();
     }, 'quiet')))), el('button', { type: 'button', className: 'add', onclick: () => $('tplfile').click() }, 'Add a template', el('small', { textContent: 'PowerPoint, .pptx' })));
@@ -312,7 +312,7 @@ async function fontsOf(family) {
 async function openTemplate(buf, saved, name) {
   fail(''); toast('Reading the template...');
   try {
-    T = await readTemplate(buf.slice(0)); T.source = buf; old = saved ?? null;
+    T = await readTemplate(buf.slice(0)); old = saved ?? null;
     G = guess(T, name ?? saved.series.name); drawn = new Map(); faces = new Map();
     if (saved) { G = { ...G, ...structuredClone(saved.setup) }; Object.assign(T.fonts, saved.added); }
     T.added = { ...saved?.added };
@@ -324,7 +324,7 @@ async function openTemplate(buf, saved, name) {
       if (has) { await face('tpl-' + f, has.regular); if (has.bold) await face('tpl-' + f, has.bold, '700'); }
     }
     own.set('draft', n => { if (!drawn.has(n)) drawn.set(n, drawSlide(T, +n.slice(1), n[0] === 's')); return drawn.get(n).then(b => b.url ??= URL.createObjectURL(b)); });
-    $('start').hidden = true; $('setup').hidden = false; $('toast').hidden = true; scrollTo(0, 0);
+    $('start').hidden = true; $('setup').hidden = false; $('toast').hidden = $('roughnote').hidden = true; scrollTo(0, 0);
     setupScreen(); await setupFonts();
   } catch (e) {
     console.error(e); $('toast').hidden = true; closeSetup();
@@ -336,10 +336,7 @@ $('tplcancel').onclick = () => { closeSetup(); scrollTo(0, 0); };
 
 function setupScreen() {
   const names = T.fontNames.filter(f => baseFont(T, f) === f);
-  const pickFont = (k, text) => el('label', {}, text, el('select', { onchange: e => {
-    G[k] = e.target.value; const g = guess(T, G.name, G);
-    G.use = { ...g.use, cover: G.use.cover }; setupScreen(); setupFonts();
-  } }, ...names.map(f => el('option', { value: f, textContent: f, selected: f === G[k] }))));
+  const pickFont = (k, text) => el('label', {}, text, el('select', { onchange: e => { G[k] = e.target.value; setupFonts(); } }, ...names.map(f => el('option', { value: f, textContent: f, selected: f === G[k] }))));
   $('fields').replaceChildren(
     el('label', {}, 'Series name', el('input', { value: G.name, maxLength: 60, oninput: e => { G.name = e.target.value; } })),
     pickFont('head', 'Heading font'), pickFont('body', 'Text font'),
@@ -384,6 +381,14 @@ function preview() {
     show(box, b ?? a, shown, L);
     box.append(areaBox(box, u, DESIGNS[k]));
   }
+  const t = T, used = [...new Set(Object.values(G.use).map(u => u.slide).filter(Boolean))], bare = used.some(n => !t.texts[n].length && !t.tone[n]);
+  Promise.allSettled([...drawn.values()]).then(() => {
+    if (t !== T) return;
+    const odd = used.filter(n => t.rough.has(n)).map(n => t.order.indexOf(n) + 1).sort((a, b) => a - b);
+    $('roughnote').hidden = !odd.length;
+    $('roughnote').textContent = `Parts of slide ${odd.join(', ')} can't be shown exactly here, such as a table, chart or special shape. Check them in PowerPoint once you've made a deck.`;
+    if (bare && used.every(n => t.texts[n].length || t.tone[n])) preview();          // the text colour is known now
+  });
 }
 
 /** The dashed text area: drag it, pull its corner, or use the arrow keys (Shift changes the size). */
@@ -416,11 +421,12 @@ $('tplsave').onclick = async () => {
   if (!G.name) return toast('Give the series a name.');
   $('tplsave').disabled = true;
   try {
+    await Promise.all(Object.values(G.use).filter(u => u.slide).map(u => pic(`series/draft/b${u.slide}.jpg`)));
     const slug = old?.slug ?? 'own-' + Date.now(), s = toSeries(T, G, slug), pics = {};
     const need = new Set(['s' + s.cover, ...(s.week_titles ?? []).map(n => 's' + n), ...[...s.point, ...s.heading, s.scripture, s.statement].map(d => 'b' + d.slide)]);
     for (const n of need) { await pic(`series/draft/${n}.jpg`); pics[n] = await drawn.get(n); }
     const { name, ...setup } = G;
-    const row = { slug, series: s, setup, added: T.added, fonts: T.use, pics, template: await packTemplate(T), file: T.source };
+    const row = { slug, series: s, setup, added: T.added, fonts: T.use, pics, template: await packTemplate(T) };
     await templates('readwrite', store => store.put(row));
     navigator.storage?.persist?.();
     if (series?.slug === slug) series = null;

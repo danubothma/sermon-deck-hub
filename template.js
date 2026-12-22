@@ -28,7 +28,7 @@ function clean(files) {
     const gone = [];
     for (const [id, l] of links(files, n)) if (l.type === 'slide' || !files.has(l.path)) gone.push(id);
     if (gone.length) edit(relsOf(n), x => x.replace(REL, r => gone.includes(r.match(/\sId="([^"]*)"/)?.[1]) ? '' : r));
-    edit(n, x => x.replace(/(<p:sld\s[^>]*?)\sshow="(?:0|false)"/, '$1')
+    edit(n, x => x.replace(/(<p:sld\b[^>]*?)\sshow="(?:0|false)"/, '$1')
       .replace(/<a:hlink(Click|MouseOver|Hover)(\s[^>]*?)(?:\/>|>[\s\S]*?<\/a:hlink\1>)/g, (h, _, a) => gone.includes(a.match(/r:id="([^"]*)"/)?.[1]) ? '' : h));
   }
   const all = links(files, P);
@@ -62,7 +62,7 @@ export async function readTemplate(buf) {
   if (Math.abs(cx / size.cy - 16 / 9) > 0.02) throw new Problem('The slides must be widescreen (16:9). Change the size in PowerPoint under Design, Slide Size, and try again.');
   const order = [...walk(pres, 'p:sldId')].map(s => +rels.get(s.a['r:id'])?.path.match(SLIDE)?.[1]).filter(Boolean);
   if (!order.length) throw new Problem('There are no slides in that file.');
-  const T = { files, emu: cx / 1920, order, fonts: {}, parts: new Map(), pics: new Map() };
+  const T = { files, emu: cx / 1920, order, fonts: {}, parts: new Map(), pics: new Map(), rough: new Set(), tone: {} };
   for (const e of walk(pres, 'p:embeddedFont')) {
     const f = T.fonts[kid(e, 'p:font').a.typeface] = {};
     for (const k of ['regular', 'bold']) { const b = files.get(rels.get(kid(e, 'p:' + k)?.a['r:id'])?.path); if (b) f[k] = fontFile(b); }
@@ -78,7 +78,7 @@ export const packTemplate = async T => (await zip(T.files)).arrayBuffer();
 /** Canva cuts a one-line title box to its text, and PowerPoint then wraps it. Same fix as deck.py's pad_tight. */
 function widenTitles(T, x) {
   return x.replace(/<p:sp>[\s\S]*?<\/p:sp>/g, sp => {
-    const file = T.fonts[sp.match(/<a:latin typeface="([^"]+)"/)?.[1]]?.regular, sz = +sp.match(/ sz="(\d+)"/)?.[1] / 100;
+    const file = T.fonts[sp.match(/<a:latin typeface="([^"]+)"/)?.[1].replaceAll('&amp;', '&')]?.regular, sz = +sp.match(/ sz="(\d+)"/)?.[1] / 100;
     const off = sp.match(/<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/), t = [...sp.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map(m => m[1]).join('');
     if (!file || !sz || !off || !t || sp.split('<a:p>').length !== 2) return sp;
     const [ox, oy, cx, cy] = off.slice(1).map(Number), pt = 12700;
@@ -95,7 +95,7 @@ const up = (T, p, type) => { const l = [...p.rels.values()].find(r => r.type ===
 /** The slide with its layout, master and theme. */
 function chain(T, n) {
   const slide = part(T, `ppt/slides/slide${n}.xml`), layout = up(T, slide, 'slideLayout'), master = up(T, layout, 'slideMaster');
-  return { slide, layout, master, theme: up(T, master, 'theme') };
+  return { n, slide, layout, master, theme: up(T, master, 'theme') };
 }
 const mul = ([a, b, c, d, e, f], [g, h, i, j, k, l]) => [a * g + c * h, b * g + d * h, a * i + c * j, b * i + d * j, a * k + c * l + e, b * k + d * l + f];
 const spPr = e => kid(e, 'p:spPr') ?? kid(e, 'p:grpSpPr');
@@ -113,7 +113,9 @@ function shapes(T, n) {
   const go = (tree, src, m0, own) => {
     for (const e of tree.c) {
       if (e.n === 'mc:AlternateContent') { go(kid(e, 'mc:Fallback') ?? kid(e, 'mc:Choice'), src, m0, own); continue; }
-      if (!['p:sp', 'p:pic', 'p:cxnSp', 'p:grpSp'].includes(e.n) || !own && ph(e)) continue;
+      if (!own && ph(e)) continue;
+      if (e.n === 'p:graphicFrame') T.rough.add(n);          // a table, chart or diagram: not drawn, and its words stay on the slide
+      if (!['p:sp', 'p:pic', 'p:cxnSp', 'p:grpSp'].includes(e.n)) continue;
       const fam = own ? family(C, e) : [e], x = fam.map(q => kid(spPr(q), 'a:xfrm')).find(Boolean);
       if (!x || e.c.some(q => /^p:nv/.test(q.n) && kid(q, 'p:cNvPr')?.a.hidden === '1')) continue;
       const o = kid(x, 'a:off').a, s = kid(x, 'a:ext').a, w = +s.cx, h = +s.cy, r = (+x.a.rot || 0) / 60000 * Math.PI / 180;
@@ -205,9 +207,10 @@ const count = xs => { const m = new Map(); for (const x of xs) m.set(x, (m.get(x
 export const baseFont = (T, f) => { const b = f.replace(/ (?:Bold|Italics?|Bold Italics?)$/, ''); return b !== f && T.fontNames.includes(b) ? b : f; };
 
 /** Which slide to use for what: {name, head, body, use: {cover, point, point2, heading, scripture, statement}, week_titles, tail}. */
-export function guess(T, name, fonts) {
+export function guess(T, name) {
   const [cover, ...rest] = T.order, X = T.texts;
   T.fontNames = [...new Set([...Object.keys(T.fonts), ...T.order.flatMap(n => X[n].map(b => b.font))])].filter(Boolean);
+  if (!T.fontNames.length) T.fontNames = ['Open Sans'];
   const title = norm(X[cover].toSorted((a, b) => b.size - a.size)[0]?.text ?? ''), same = n => X[n].map(b => b.text).join() === X[cover].map(b => b.text).join();
   let week = rest.filter(n => title && !same(n) && X[n].length > 1 && X[n].some(b => norm(b.text) === title));
   if (week.length < 2) week = [];
@@ -215,9 +218,8 @@ export function guess(T, name, fonts) {
   const normal = rest.filter(n => X[n].length && !same(n) && !X[n].every(b => titles.includes(norm(b.text)))), tail = [];
   for (const n of rest.toReversed()) if (X[n].length) break; else tail.unshift(n);
   const pairs = normal.map(n => X[n].toSorted((a, b) => b.size - a.size)).filter(b => b.length > 1 && baseFont(T, b[0].font) !== baseFont(T, b.at(-1).font));
-  const any = count((normal.length ? normal : T.order).flatMap(n => X[n].map(b => baseFont(T, b.font)))) ?? T.fontNames[0] ?? 'Open Sans';
-  const G = { name, head: count(pairs.map(b => baseFont(T, b[0].font))) ?? any, body: count(pairs.map(b => baseFont(T, b.at(-1).font))) ?? any, week_titles: week, tail: { slides: tail, on: tail.length > 0 } };
-  if (fonts) Object.assign(G, { head: fonts.head, body: fonts.body });
+  const any = count((normal.length ? normal : T.order).flatMap(n => X[n].map(b => baseFont(T, b.font)))) ?? T.fontNames[0];
+  const G = { name, head: count(pairs.map(b => baseFont(T, b[0].font))) ?? any, body: count(pairs.map(b => baseFont(T, b.at(-1).font))) ?? any, week_titles: week, tail: { slides: tail, on: tail.length > 0 && tail.length < rest.length } };
   const art = n => stripText(dec.decode(T.files.get(`ppt/slides/slide${n}.xml`))).replace(/<p:nv\w+>[\s\S]*?<\/p:nv\w+>/g, '') + JSON.stringify([...links(T.files, `ppt/slides/slide${n}.xml`)]);
   const seen = new Set(), looks = normal.map(n => ({ n, ...look(T, G, n), art: art(n) }));
   const fresh = l => { const k = l.art + l.align; if (seen.has(k)) return false; seen.add(k); return true; };
@@ -248,13 +250,19 @@ export function look(T, G, n) {
   return { head, body, align: ctr ? 'ctr' : 'l', valign: mid ? 'mid' : 'top', area: area.map((v, i) => Math.round(Math.min(lim[i] - 20, Math.max(low[i], v)))) };
 }
 
+/** Black or white for a slide without sample words: whichever reads better on the picture behind the text. */
+function ink(T, n, [x0, y0, x1, y1]) {
+  const v = (T.tone[n] ?? []).filter((_, i) => { const x = (i % 32 + 0.5) * 60, y = (Math.floor(i / 32) + 0.5) * 60; return x > x0 && x < x1 && y > y0 && y < y1; });
+  return v.length && v.reduce((a, b) => a + b, 0) / v.length > 0.179 ? '000000' : 'FFFFFF';
+}
+
 /** Setup choices -> the settings the layout engine reads. */
 export function toSeries(T, G, slug) {
   const all = T.order.slice(1).map(n => look(T, G, n)), mid = (k, f, d) => { const v = all.map(l => l[k]?.[f]).filter(x => x !== undefined).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : d; };
   const r = (x, n = 1) => Math.round(x * 10 ** n) / 10 ** n, lim = (x, a, b) => Math.min(b, Math.max(a, x));
   const H = mid('head', 'size', 88), B = mid('body', 'size', 48);
   const U = Object.fromEntries(Object.entries(G.use).filter(([k, u]) => k !== 'cover' && u.slide).map(([k, u]) => {
-    const l = look(T, G, u.slide), col = (l.head ?? l.body)?.col ?? 'FFFFFF';
+    const l = look(T, G, u.slide), col = (l.head ?? l.body)?.col ?? ink(T, u.slide, u.area);
     return [k, { slide: u.slide, area: u.area, align: l.align, valign: l.valign, hs: r(Math.min(100, l.head?.size ?? H)), hc: l.head?.col ?? col, bs: r(Math.min(56, l.body?.size ?? B)), bc: l.body?.col ?? col }];
   }));
   const { point: p, point2: p2, heading: h, scripture: s, statement: t } = U, spc = (k, d) => r(lim(count(all.filter(l => l[k]).map(l => r(l[k].spc / l[k].size, 3))) ?? d, -0.1, 0.3), 3);
@@ -321,7 +329,7 @@ async function paint(T, g, C, src, holder, w, h) {
   const f = holder?.c.find(x => ['a:solidFill', 'a:gradFill', 'a:blipFill', 'p:blipFill', 'a:pattFill', 'a:noFill'].includes(x.n));
   if (!f || f.n === 'a:noFill') return !!f;
   if (f.n === 'a:solidFill') { const c = colour(C, f); if (c) { g.fillStyle = css(c); g.fill(); } return true; }
-  if (f.n === 'a:pattFill') { const c = colour(C, kid(f, 'a:fgClr')); if (c) { g.fillStyle = css(c); g.fill(); } T.rough = true; return true; }
+  if (f.n === 'a:pattFill') { const c = colour(C, kid(f, 'a:fgClr')); if (c) { g.fillStyle = css(c); g.fill(); } T.rough.add(C.n); return true; }
   if (f.n === 'a:gradFill') {
     const a = (+kid(f, 'a:lin')?.a.ang || 0) / 60000 * Math.PI / 180, r = (Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a))) / 2, dx = Math.cos(a) * r, dy = Math.sin(a) * r;
     const grad = kid(f, 'a:path') ? g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.hypot(w, h) / 2) : g.createLinearGradient(w / 2 - dx, h / 2 - dy, w / 2 + dx, h / 2 + dy);
@@ -330,7 +338,7 @@ async function paint(T, g, C, src, holder, w, h) {
   }
   const blip = kid(f, 'a:blip'), id = [...walk(blip, 'asvg:svgBlip')][0]?.a['r:embed'];
   const img = await image(T, src.rels.get(blip?.a['r:embed'])?.path ?? '') ?? await image(T, src.rels.get(id)?.path ?? '');
-  if (!img) { T.rough = true; return true; }
+  if (!img) { T.rough.add(C.n); return true; }
   const cut = kid(f, 'a:srcRect')?.a ?? {}, to = kid(kid(f, 'a:stretch'), 'a:fillRect')?.a ?? {}, k = (o, s) => (parseFloat(o[s]) || 0) / 100000;
   const W = w * (1 - k(to, 'l') - k(to, 'r')), H = h * (1 - k(to, 't') - k(to, 'b')), cw = W / (1 - k(cut, 'l') - k(cut, 'r')), ch = H / (1 - k(cut, 't') - k(cut, 'b'));
   g.save(); g.clip(); g.globalAlpha *= (parseFloat(kid(blip, 'a:alphaModFix')?.a.amt) || 100000) / 100000;
@@ -368,7 +376,7 @@ function words(T, g, s) {
 }
 
 const RISE = 0.76;          // where PowerPoint puts the baseline in a line, measured against its own pictures
-/** A picture of template slide n, with its own words or without. Sets T.rough when a part could only be drawn roughly. */
+/** A picture of template slide n, with its own words or without. Adds n to T.rough when a part could only be drawn roughly, and keeps how light a wordless slide is in T.tone. */
 export async function drawSlide(T, n, withText) {
   const cv = document.createElement('canvas'), W = cv.width = 1280, H = cv.height = 720, g = cv.getContext('2d'), k = W / 1920 / T.emu, C = chain(T, n);
   g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.imageSmoothingQuality = 'high';
@@ -381,7 +389,7 @@ export async function drawSlide(T, n, withText) {
   }
   for (const s of shapes(T, n)) {
     g.save(); g.scale(k, k); g.transform(...s.m);
-    if (!outline(g, s)) T.rough = true;
+    if (!outline(g, s)) T.rough.add(n);
     const style = kid(s.e, 'p:style'), pr = spPr(s.e), ref = kid(style, 'a:fillRef');
     const done = s.e.n !== 'p:cxnSp' && await paint(T, g, C, s.part, s.e.n === 'p:pic' ? s.e : pr, s.w, s.h);
     if (!done && s.e.n === 'p:sp' && +ref?.a.idx) { const c = colour(C, ref); if (c) { g.fillStyle = css(c); g.fill(); } }
@@ -393,6 +401,12 @@ export async function drawSlide(T, n, withText) {
       g.save(); g.scale(k, k); g.transform(...s.m); if (flip < 0) { g.translate(s.w, 0); g.scale(-1, 1); }
       g.scale(T.emu, T.emu); words(T, g, s); g.restore();
     }
+  }
+  if (!T.texts[n].length) {
+    const c = document.createElement('canvas'); c.width = 32; c.height = 18;
+    const q = c.getContext('2d'); q.drawImage(cv, 0, 0, 32, 18);
+    const d = q.getImageData(0, 0, 32, 18).data, lin = v => (v / 255) ** 2.2;
+    T.tone[n] = Array.from({ length: 32 * 18 }, (_, i) => 0.2126 * lin(d[i * 4]) + 0.7152 * lin(d[i * 4 + 1]) + 0.0722 * lin(d[i * 4 + 2]));
   }
   return new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error('no picture')), 'image/jpeg', 0.85));
 }

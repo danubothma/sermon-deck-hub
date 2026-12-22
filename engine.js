@@ -399,7 +399,7 @@ export class Layout {
 const xesc = s => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 function boxXml(L, id, b) {
-  const R = Math.round, emu = L.s.emu ?? PX, k = emu / PX, name = { head: L.s.fonts.head.family, body: L.s.fonts.body.family };
+  const R = Math.round, emu = L.s.emu ?? PX, k = emu / PX, attr = f => xesc(f.family).replaceAll('"', '&quot;'), name = { head: attr(L.s.fonts.head), body: attr(L.s.fonts.body) };
   const paras = b.paras.map(p => {
     const rs = p.runs.map(([t, fam, sz, col, bold]) => {
       const spc = L.spc[fam] ? ` spc="${R(L.spc[fam] * sz * k * 100)}"` : '', f = name[fam];
