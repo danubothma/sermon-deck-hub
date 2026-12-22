@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The page may only talk to its own site, so the notes cannot leave the browser. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f6f5f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#08090a" media="(prefers-color-scheme: dark)">
+<title>Sermon deck hub</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="start">
+  <h1>Sermon deck hub</h1>
+  <p class="lead">Turn the preacher's Word notes into the series' PowerPoint.</p>
+  <div id="steps">
+  <fieldset><legend>1. Choose the series</legend><div id="series"></div></fieldset>
+  <h2>2. Add the notes</h2>
+  <div id="drop">
+    <p>Drop the Word file here. Red or highlighted text goes on the slides.</p>
+    <button class="primary" id="pick">Choose Word file</button>
+    <input type="file" id="file" accept=".docx" hidden>
+  </div>
+  <p class="hint">The notes stay in this browser. They are not uploaded or saved.</p>
+  </div>
+  <p id="error" class="bad" role="alert" hidden></p>
+</main>
+
+<div id="editor" hidden>
+  <header>
+    <div class="title"><h1 id="name"></h1><span class="hint" id="count"></span></div>
+    <button id="undo" class="quiet">Undo</button>
+    <button id="restart">Change notes</button>
+    <button id="download" class="primary">Download PowerPoint</button>
+  </header>
+  <div id="marks" class="note" hidden>
+    <span>These notes have red text and highlighted text. Which goes on the slides?</span>
+    <div class="seg" role="group" aria-label="Text that goes on the slides">
+      <button data-m="both">Both</button><button data-m="red">Red</button><button data-m="highlight">Highlighted</button>
+    </div>
+  </div>
+  <div id="checks" class="note warn" hidden></div>
+  <div class="cols" aria-hidden="true"><span>Notes (grey lines are not on a slide)</span><span>Slides</span></div>
+  <div id="rows"></div>
+  <p class="hint">Line breaks can differ slightly in PowerPoint. Page through the deck there before Sunday.</p>
+</div>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
