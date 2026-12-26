@@ -95,7 +95,9 @@ async function open(file) {
     catch (e) { console.error(e); return fail("The series didn't load. Check your internet and try again."); }
     notes = read; fileName = file.name.replace(/\.docx$/i, '');
     how = notes.red && notes.highlight ? 'both' : notes.red ? 'red' : 'highlight';
-    undo = []; skipped = new Set(); build(); startSpelling();
+    undo = []; skipped = new Set();
+    try { build(); } catch (e) { console.error(e); return fail("These notes couldn't be turned into slides. Send the Word file to the person who sent you the link."); }
+    startSpelling();
     $('start').hidden = true; $('editor').hidden = false; scrollTo(0, 0);
   } finally { $('pick').disabled = false; $('file').value = ''; }
 }
@@ -129,14 +131,14 @@ addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
 
 const heads = s => HEADS[s.kind] ?? 0;
 const toText = s => s.blocks.map((b, i) => i < heads(s) ? textOf(b) : b.map(([t, bold]) => bold && t.trim() ? t.replace(/^(\s*)([\s\S]*?)(\s*)$/, '$1**$2**$3') : t).join('')).join('\n');
-const fromText = t => t.split('\n').map(l => l.trim()).filter(Boolean).map(l => l.split('**').map((x, i) => [x, i % 2 === 1]).filter(r => r[0]));
+const fromText = t => t.split('\n').map(l => l.trim()).filter(Boolean).map(l => l.split('**').map((x, i) => [x, i % 2 === 1]).filter(r => r[0])).filter(b => textOf(b));
 
 function join(i) {
   const a = slides[i], b = slides[i + 1], same = a.kind === 'scripture' && b.kind === 'scripture' && textOf(a.blocks[0]) === textOf(b.blocks[0]);
   slides.splice(i, 2, { ...a, kind: a.kind === 'point' ? 'heading' : a.kind, blocks: [...a.blocks, ...b.blocks.slice(same ? 1 : 0)], src: [...new Set([...a.src, ...b.src])], check: a.check && !same ? a.check : undefined });
 }
 function add(p) {
-  const runs = p.all.map(r => [r[0], r[1]]), [s] = classify([{ ...p, runs, on: true }]);
+  const runs = p.all.map(r => [r[0], r[1]]), [s] = classify([{ ...p, runs, on: true }], series);
   if (!s) return;
   let at = 0;
   slides.forEach((x, i) => { if (x.src.length && Math.min(...x.src) < p.i || i === 0 || x.kind === 'week') at = i + 1; });
@@ -277,7 +279,10 @@ function spelling() {
       el('div', { className: 'more' }, b('Skip', act(() => { skipped.add(word); spelling(); }), `Skip ${word}`, 'quiet'),
         b('Always allow', act(() => { allowed.add(word); try { localStorage.setItem('spell-allowed', JSON.stringify([...allowed])); } catch (e) { console.error(e); } spelling(); }), `Always allow ${word}`, 'quiet'),
         b('Edit slide', () => { editing = slide; render(); $('r' + slide).scrollIntoView({ block: 'center' }); $('t' + slide)?.focus({ preventScroll: true }); }, `Edit slide ${slide + 1}`, 'quiet')));
-  }))] : []));
+  }))] : []), ...(allowed.size ? [button(`Clear allowed words (${allowed.size})`, () => {
+    allowed.clear(); try { localStorage.removeItem('spell-allowed'); } catch (e) { console.error(e); }
+    spelling(); $('spelling').querySelector('h2').focus({ preventScroll: true });
+  }, 'quiet')] : []));
 }
 
 let timer;

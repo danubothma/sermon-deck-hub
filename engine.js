@@ -93,20 +93,55 @@ const trimRuns = runs => {
 };
 export const isSep = t => /^[-–—_ ]{3,}$/.test(t);
 
-/** {paras: [{i, style, all: [[text, bold, red, highlighted]]}], red, highlight, h1} */
+const val = (e, n) => kid(e, n)?.a['w:val'];
+const roman = n => [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]
+  .reduce((s, [v, r]) => { while (n >= v) { s += r; n -= v; } return s; }, '');
+const letter = n => String.fromCharCode(97 + (n - 1) % 26).repeat(Math.ceil(n / 26));
+const COUNT = { decimal: String, decimalZero: n => String(n).padStart(2, '0'), lowerLetter: letter, upperLetter: n => letter(n).toUpperCase(), lowerRoman: roman, upperRoman: n => roman(n).toUpperCase() };
+
+/** Word keeps automatic numbers out of the text. Gives a function: paragraph -> its number as Word shows it ('2.'), or '' for none or a bullet. */
+function numbering(files) {
+  const read = n => files.has(n) ? parseXml(dec.decode(files.get(n))) : { c: [] }, xml = read('word/numbering.xml');
+  const styles = new Map([...walk(read('word/styles.xml'), 'w:style')].map(s => [s.a['w:styleId'], s]));
+  const lists = new Map([...walk(xml, 'w:abstractNum')].map(a => [a.a['w:abstractNumId'], a])), nums = new Map([...walk(xml, 'w:num')].map(n => [n.a['w:numId'], n]));
+  const counts = new Map(), used = new Set(), at = (e, l) => e.c.find(x => x.n === 'w:lvl' && +x.a['w:ilvl'] === l);
+  return p => {
+    const pr = kid(p, 'w:pPr'), own = kid(pr, 'w:numPr'), style = val(pr, 'w:pStyle');
+    let id = val(own, 'w:numId'), level = val(own, 'w:ilvl');
+    for (let s = styles.get(style), n = 0; s && !(id && level) && n < 20; s = styles.get(val(s, 'w:basedOn')), n++) {
+      const q = kid(kid(s, 'w:pPr'), 'w:numPr'); id ??= val(q, 'w:numId'); level ??= val(q, 'w:ilvl');
+    }
+    const num = nums.get(id), list = val(num, 'w:abstractNumId'), a = lists.get(list);
+    if (!a) return '';
+    const L = +(level ?? a.c.find(x => x.n === 'w:lvl' && val(x, 'w:pStyle') === style)?.a['w:ilvl'] ?? 0);
+    const over = l => num.c.find(x => x.n === 'w:lvlOverride' && +x.a['w:ilvl'] === l), def = l => kid(over(l), 'w:lvl') ?? at(a, l);
+    const start = l => +(val(over(l), 'w:startOverride') ?? val(def(l), 'w:start') ?? 1);
+    if (!counts.has(list)) counts.set(list, []);
+    const n = counts.get(list);                          // lists made from the same one count on, unless Word restarts them
+    if (!used.has(id)) { used.add(id); num.c.forEach(x => { if (x.n === 'w:lvlOverride' && kid(x, 'w:startOverride')) delete n[x.a['w:ilvl']]; }); }
+    n[L] = (n[L] ?? start(L) - 1) + 1; n.length = L + 1;
+    if (!COUNT[val(def(L), 'w:numFmt')]) return '';
+    return (val(def(L), 'w:lvlText') ?? '').replace(/%(\d)/g, (_, k) => (COUNT[val(def(k - 1), 'w:numFmt')] ?? String)(n[k - 1] ?? start(k - 1))).trim();
+  };
+}
+
+/** {paras: [{i, style, auto, all: [[text, bold, red, highlighted]]}], red, highlight, h1}; auto: Word made the number. */
 export async function readNotes(buf) {
-  const doc = (await unzip(buf)).get('word/document.xml');
+  const files = await unzip(buf), doc = files.get('word/document.xml');
   if (!doc) throw new Error('not a Word document');
-  const paras = [];
+  const paras = [], numberOf = numbering(files);
   for (const p of walk(parseXml(dec.decode(doc)), 'w:p')) {
-    const all = [];
-    for (const r of walk(p, 'w:r', ['w:p'])) {
-      const t = r.c.map(c => c.n === 'w:t' ? c.c.join('') : c.n === 'w:tab' ? '\t' : c.n === 'w:br' ? '\n' : '').join('');
+    const all = [], gone = ['w:p', 'w:moveFrom', 'w:del'];          // text that was moved or deleted with Track Changes on
+    for (const r of walk(p, 'w:r', gone)) {
+      const t = r.c.map(c => c.n === 'w:t' ? c.c.join('') : { 'w:tab': '\t', 'w:br': '\n', 'w:cr': '\n', 'w:noBreakHyphen': '-' }[c.n] ?? '').join('');
       const rp = kid(r, 'w:rPr'), b = kid(rp, 'w:b'), hl = kid(rp, 'w:highlight');
       if (t) all.push([t, !!b && !['0', 'false'].includes(b.a['w:val']), RED.test(kid(rp, 'w:color')?.a['w:val'] ?? ''),
         !!hl && hl.a['w:val'] !== 'none']);
     }
-    if (textOf(all)) paras.push({ i: paras.length, style: kid(kid(p, 'w:pPr'), 'w:pStyle')?.a['w:val'] ?? '', all });
+    if (!textOf(all) && p.c.some(x => gone.includes(x.n))) continue;
+    const no = numberOf(p), first = all.find(r => r[0].trim()), auto = !!no && !!first && !isRef(textOf(all));
+    if (auto) all.unshift([no + ' ', ...first.slice(1)]);
+    if (first) paras.push({ i: paras.length, style: val(kid(p, 'w:pPr'), 'w:pStyle') ?? '', auto, all });
   }
   const has = k => paras.some(p => p.all.some(r => r[k] && r[0].trim()));
   return { paras, red: has(2), highlight: has(3), h1: textOf(paras.find(p => p.style.toLowerCase() === 'heading1')?.all ?? []) };
@@ -121,7 +156,11 @@ export function mark(notes, how) {
 }
 
 // ---------------------------------------------------------------- plan
-const REF = /^\s*(?:[1-3]\s?)?[A-ZÀ-Ýa-zà-ÿ]+(?: [A-ZÀ-Ýa-zà-ÿ]+)?\s+\d+(?::\d+(?:\s*[-–]\s*\d+)?(?:\s*,\s*\d+(?:\s*[-–]\s*\d+)?)*)?(?:\s+[A-Z0-9]{2,6})?\s*$/;
+// A scripture reference. With a verse any name will do (Joh. 3:16b NLV); a chapter alone needs a Bible book (Psalm 23), or "Stap 1" would be one. Same as deck.py.
+const NAME = String.raw`[A-ZÀ-Ýa-zà-ÿ]+\.?(?:(?: van| of)? [A-ZÀ-Ýa-zà-ÿ]+\.?)?`, VERSE = String.raw`(?:\d+\s?:\s?)?\d+[a-z]?`, PART = `${VERSE}(?:\\s*[-–]\\s*${VERSE})?`;
+const VERSION = String.raw`(?:\s+\(?[A-Z0-9]{2,7}(?: ?\d{2,4})?\)?)?`;
+const BOOKS = 'Gen(?:esis)?|E[kx]s?|E[kx]sodus|Exodus|Lev|Levitikus|Leviticus|Num|Numeri|Numbers|Deut|Deuteronomium|Deuteronomy|Jos|Josua|Joshua|Rigters|Judges|Rut|Ruth|Sam|Samuel|Kon|Konings|Kings|Kron|Kronieke|Chronicles|Esra|Ezra|Neh|Nehemia|Nehemiah|Ester|Esther|Job|Ps|Psalms?|Spr|Spreuke|Proverbs|Pred|Prediker|Ecclesiastes|Hooglied(?: van Salomo)?|Song of (?:Songs|Solomon)|Jes|Jesaja|Isaiah|Jer|Jeremia|Jeremiah|Klaagliedere|Lamentations|Eseg|Esegiël|Ezekiel|Daniël|Daniel|Hosea|Joël|Joel|Amos|Obadja|Obadiah|Jona|Jonah|Miga|Micah|Nahum|Habakuk|Habakkuk|Sefanja|Zephaniah|Haggai|Sagaria|Zechariah|Maleagi|Malachi|Matt|Matth?eus|Matthew|Markus|Mark|Luk|Lukas|Luke|Joh|Johannes|John|Hand|Handelinge|Acts|Rom|Romeine|Romans|Kor|Korinth?iërs|Cor|Corinthians|Gal|Galasiërs|Galatians|Ef|Efesiërs|Eph|Ephesians|Fil|Filippense|Phil|Philippians|Kol|Kolossense|Col|Colossians|Th?ess|Th?essalonisense|Thessalonians|Tim|Timoteus|Timothy|Titus|Filemon|Philemon|Heb|Hebreërs|Hebrews|Jak|Jakobus|James|Pet|Petrus|Peter|Judas|Jude|Openb|Openbaring|Rev|Revelation';
+const REF = new RegExp(`^\\s*(?:[1-3]\\.?\\s?)?(?:${NAME}\\s+\\d+\\s?:\\s?${PART}(?:\\s*[,;]\\s*${PART})*|(?:${BOOKS}|${BOOKS.toUpperCase()})\\.?\\s+\\d+(?:\\s*[-–]\\s*\\d+)?)${VERSION}\\s*$`);
 export const LONG = 320;
 export const isRef = t => REF.test(t) && t.length <= 40;
 const allBold = runs => runs.every(([t, b]) => b || !t.trim());
@@ -133,20 +172,22 @@ function linesOf(runs) {          // a paragraph with line breaks -> one block p
   for (const [t, b] of runs) t.split('\n').forEach((x, k) => { if (k) out.push([]); if (x) out[out.length - 1].push([x, b]); });
   return out.map(trimRuns).filter(l => l.length);
 }
+const oneLine = runs => runs.map(([t, b]) => [t.replace(/\s*\n\s*/g, ' '), b]);          // a heading or reference is one paragraph
 function refParts(ref, n) {
-  const m = ref.trim().match(/^(.*?\d+):(.+?)(\s+[A-Z0-9]{2,6})?$/), s = m?.[2].split(',').map(x => x.trim());
-  return s?.length === n ? s.map(x => `${m[1]}:${x}${m[3] ?? ''}`) : null;
+  const m = ref.trim().match(new RegExp(`^(.*?\\d+)\\s?:\\s?(.+?)(${VERSION})$`)), s = m?.[2].split(',').map(x => x.trim());
+  return s?.length === n && !/[:;]/.test(m[2]) ? s.map(x => `${m[1]}:${x}${m[3]}`) : null;
 }
 
 /** Marked paragraphs -> slides: {kind, blocks: [runs, ...], src: [paragraph numbers], check?} */
-export function classify(paras) {
+export function classify(paras, series) {
   const out = [], P = paras.map(p => ({ ...p, t: textOf(p.runs), sep: isSep(textOf(p.all)) }));
   const head = p => /^heading/i.test(p.style) && p.t.length <= 60 || allBold(p.runs) && p.t.length <= 90;
-  const plain = p => p && p.on && !p.sep && !isRef(p.t) && !head(p) && !numbered(p.t);
+  const plain = p => p && p.on && !p.sep && !isRef(p.t) && !head(p) && (p.auto || !numbered(p.t));          // a list Word numbered stays together on one slide
   for (let i = 0; i < P.length;) {
     const p = P[i++];
     if (!p.on || p.sep) continue;
     if (isRef(p.t)) {
+      p.runs = oneLine(p.runs); p.t = textOf(p.runs);
       const v = [];
       while (P[i]?.on && !P[i].sep && !isRef(P[i].t) && !(v.length && head(P[i])) && !numbered(P[i].t)) v.push(P[i++]);
       if (!v.length) { out.push({ kind: 'point', blocks: [p.runs], src: [p.i] }); continue; }
@@ -158,18 +199,18 @@ export function classify(paras) {
       continue;
     }
     const lines = linesOf(p.runs);
-    if (lines.length > 1 && lines.every(l => LIST.test(textOf(l)))) { out.push({ kind: 'list', blocks: lines, src: [p.i] }); continue; }
+    if (lines.length > 1 && lines.every(l => LIST.test(textOf(l)))) { out.push({ kind: series.list ? 'list' : 'statement', blocks: lines, src: [p.i] }); continue; }
     if (head(p)) {
       let j = i; const items = [];
       while (plain(P[j]) && linesOf(P[j].runs).every(l => textOf(l).length <= 90)) items.push(P[j++]);
       const sub = items.flatMap(q => linesOf(q.runs));
-      if (sub.length > 1) { out.push({ kind: 'heading', blocks: [p.runs, ...sub], src: [p.i, ...items.map(q => q.i)] }); i = j; continue; }
-      const m = !numbered(p.t) && lines.length === 1 && p.t.match(/^(.+?[.?!])\s+(\S.*)$/);
+      if (sub.length > 1) { out.push({ kind: 'heading', blocks: [oneLine(p.runs), ...sub], src: [p.i, ...items.map(q => q.i)] }); i = j; continue; }
+      const m = !p.auto && !numbered(p.t) && lines.length === 1 && p.t.match(/^(.+?[.?!])\s+(\S.*)$/);
       if (m) out.push({ kind: p.t === p.t.toUpperCase() ? 'point' : 'heading', blocks: [[[m[1], true]], [[m[2], true]]], src: [p.i] });
       else out.push({ kind: 'point', blocks: lines, src: [p.i] });
       continue;
     }
-    if (p.runs[0][1] && lines.length === 1) {          // a bold lead-in and the rest
+    if (p.runs[0][1] && lines.length === 1 && textOf(p.runs.slice(1))) {          // a bold lead-in and the rest
       out.push({ kind: 'heading', blocks: [trimRuns(p.runs.slice(0, 1)), trimRuns(p.runs.slice(1))], src: [p.i] }); continue;
     }
     const blocks = [...lines], src = [p.i];            // short statements that follow each other share a slide
@@ -184,7 +225,7 @@ export function classify(paras) {
 
 export const norm = s => s.toLowerCase().replaceAll('&', 'en').replace(/[^a-zà-ÿ0-9]+/g, ' ').trim();
 export function plan(notes, series) {
-  const slides = classify(notes.paras), W = series.week_titles;
+  const slides = classify(notes.paras, series), W = series.week_titles;
   if (W) {
     const m = notes.h1.match(/week\s*(\d+)\s*[:\-–]?\s*(.*)$/i), t = norm(m ? m[2] : notes.h1);
     const hit = W.find(n => series.week_texts[n].includes(t));
@@ -343,13 +384,13 @@ export class Layout {
     if (k === 'heading') {
       const d = s.heading[alt.heading++ % s.heading.length], al = d.align ?? 'l', sub = sl.blocks.slice(1);
       const lead = d.sub_size * this.lead + (sub.length > 1 ? d.sub_size * 0.35 : 0);
-      return { d, gap: 28, valign: d.valign ?? 'top', blocks: [[P(runs(sl.blocks[0], 'head', d.size, d.colour), al)],
+      return { d, gap: 28, valign: d.valign ?? 'top', blocks: [[P(runs(sl.blocks[0] ?? [], 'head', d.size, d.colour), al)],
         ...(sub.length ? [sub.map(q => P(runs(q, 'body', d.sub_size, d.sub_colour, true), al, lead))] : [])] };
     }
     const d = s[k];
     if (k === 'scripture') {
       const v = sl.blocks.slice(1);
-      return { d, group: k, gap: d.gap ?? 36, valign: 'top', blocks: [[P(runs(sl.blocks[0], 'head', d.ref_size, d.ref_colour), d.align)],
+      return { d, group: k, gap: d.gap ?? 36, valign: 'top', blocks: [[P(runs(sl.blocks[0] ?? [], 'head', d.ref_size, d.ref_colour), d.align)],
         ...(v.length ? [v.map(q => P(runs(q, 'body', d.size, d.colour, true), d.align))] : [])] };
     }
     const ps = sl.blocks.map(q => P(runs(q, 'body', d.size, d.colour, true), d.align ?? 'ctr'));
@@ -382,7 +423,8 @@ export class Layout {
     const S = slides.map(sl => {
       if (sl.kind === 'cover' || sl.kind === 'week' || sl.kind === 'tail') return { tpl: sl.kind === 'cover' ? this.s.cover : sl.tpl, boxes: null };
       if (sl.kind === 'list' && this.s.list && sl.blocks.every(b => LIST.test(textOf(b)))) return { tpl: this.s.list.slide, ...this.list(sl) };
-      const sp = this.spec(sl, alt);
+      const blocks = sl.blocks.filter(b => textOf(b)), sp = this.spec({ ...sl, blocks }, alt);
+      if (!blocks.length) return { tpl: sp.d.slide, boxes: [], over: false };          // no words yet, while someone is typing
       sp.f = memo(['fit', sp.blocks, sp.d.area, sp.gap], () => this.fit(sp.blocks, sp.d.area, sp.gap));
       if (sp.group) gf[sp.group] = Math.min(gf[sp.group] ?? 1, sp.f);
       return sp;

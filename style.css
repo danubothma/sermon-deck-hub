@@ -125,6 +125,7 @@ header { position: sticky; top: 0; z-index: 2; background: var(--bg); display: f
 #spelling mark { background: none; color: var(--bad); font-weight: 500; }
 #spelling div { display: flex; flex-wrap: wrap; gap: var(--s2); }
 #spelling .more { gap: 0; margin-left: -8px; }
+#spelling > .quiet { margin: var(--s2) 0 0 -8px; }
 #spelling .quiet { font-size: 13px; padding: 8px; }
 .seg { display: inline-flex; background: var(--surface-2); border-radius: var(--r); padding: 2px; margin-top: var(--s2); }
 .seg button { border-color: transparent; background: none; }
