@@ -117,6 +117,15 @@ header { position: sticky; top: 0; z-index: 2; background: var(--bg); display: f
 .warn ul { margin: var(--s1) 0 0; padding: 0; list-style: none; }
 .warn li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); }
 .warn li span { flex: 1 1 240px; }
+#spelling h2 { font-size: 15px; margin: 0; }
+#spelling ul { margin: var(--s2) 0 0; padding: 0; list-style: none; }
+#spelling li { border-top: 1px solid var(--line-soft); padding: var(--s3) 0; }
+#spelling li:last-child { padding-bottom: 0; }
+#spelling p { margin: 0 0 var(--s2); color: var(--text-2); overflow-wrap: anywhere; }
+#spelling mark { background: none; color: var(--bad); font-weight: 500; }
+#spelling div { display: flex; flex-wrap: wrap; gap: var(--s2); }
+#spelling .more { gap: 0; margin-left: -8px; }
+#spelling .quiet { font-size: 13px; padding: 8px; }
 .seg { display: inline-flex; background: var(--surface-2); border-radius: var(--r); padding: 2px; margin-top: var(--s2); }
 .seg button { border-color: transparent; background: none; }
 .seg button[aria-pressed=true] { background: var(--surface); border-color: var(--line); }

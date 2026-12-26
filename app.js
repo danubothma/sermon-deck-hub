@@ -1,5 +1,6 @@
 import { Font, Layout, makePptx, readNotes, mark, plan, gaps, classify, isSep, textOf } from './engine.js';
 import { Problem, baseFont, drawSlide, fontFile, guess, look, packTemplate, readTemplate, toSeries } from './template.js';
+import { loadSpeller, fixWord } from './spell.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
@@ -94,7 +95,7 @@ async function open(file) {
     catch (e) { console.error(e); return fail("The series didn't load. Check your internet and try again."); }
     notes = read; fileName = file.name.replace(/\.docx$/i, '');
     how = notes.red && notes.highlight ? 'both' : notes.red ? 'red' : 'highlight';
-    undo = []; build();
+    undo = []; skipped = new Set(); build(); startSpelling();
     $('start').hidden = true; $('editor').hidden = false; scrollTo(0, 0);
   } finally { $('pick').disabled = false; $('file').value = ''; }
 }
@@ -240,12 +241,43 @@ function render() {
     if (s.check) items.push(el('li', {}, el('span', { textContent: `Slide ${i + 1}: ${s.check}` }), go('Show', 'r' + i), button('Looks right', () => change(() => delete s.check), 'quiet')));
     if (L[i].over) items.push(el('li', {}, el('span', { textContent: `Slide ${i + 1} has too much text. Split it.` }), go('Show', 'r' + i)));
   });
+  spelling();
   $('checks').hidden = !items.length;
   $('checks').replaceChildren('Check before you download', el('ul', {}, ...items));
   $('name').textContent = fileName; $('count').textContent = `${series.name}, ${slides.length} slides`;
   $('undo').disabled = !undo.length;
   $('marks').hidden = !(notes.red && notes.highlight);
   document.querySelectorAll('[data-m]').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === how));
+}
+
+// ---------------------------------------------------------------- spelling
+let speller, loading, spellError = false, skipped = new Set();
+// Words the person always allows, kept in this browser. A private window may refuse to store them; then they last until the page closes.
+let allowed = new Set();
+try { allowed = new Set(JSON.parse(localStorage.getItem('spell-allowed') ?? '[]')); } catch (e) { console.error(e); }
+async function startSpelling() {
+  if (speller || loading) return;
+  loading = true; spellError = false; spelling();
+  try { speller = await loadSpeller(async n => { const r = await fetch('spell/' + n); if (!r.ok) throw new Error(n + ' ' + r.status); return r.text(); }); }
+  catch (e) { console.error(e); spellError = true; }
+  loading = false; spelling();
+}
+function spelling() {
+  const box = $('spelling'), title = t => el('h2', { textContent: t, tabIndex: -1 });
+  box.hidden = false;
+  if (!speller) return box.replaceChildren(title(spellError ? "The spelling couldn't be checked." : 'Checking the spelling...'), ...(spellError ? [button('Try again', startSpelling)] : []));
+  const words = speller.check(slides, w => skipped.has(w) || allowed.has(w)), one = words.length === 1;
+  box.replaceChildren(title(words.length ? `Spelling: ${words.length} ${one ? 'word' : 'words'} to check` : 'Spelling: nothing to fix'), ...(words.length ? [el('ul', {}, ...words.map(({ word, at }, n) => {
+    const { slide, block, start } = at[0], line = slides[slide].blocks[block].map(r => r[0]).join(''), end = start + word.length;
+    const from = start > 60 ? line.indexOf(' ', start - 50) + 1 : 0, to = line.length > end + 60 ? line.lastIndexOf(' ', end + 50) : line.length;
+    const on = [...new Set(at.map(a => a.slide + 1))], act = f => () => { f(); const h = [...$('spelling').querySelectorAll('li')]; (h[Math.min(n, h.length - 1)]?.querySelector('button') ?? $('spelling').querySelector('h2')).focus({ preventScroll: true }); };
+    const b = (text, f, label, cls) => { const x = button(text, f, cls); x.setAttribute('aria-label', label); return x; };
+    return el('li', {}, el('p', {}, `${on.length > 1 ? 'Slides' : 'Slide'} ${on.join(', ')}: ${from ? '... ' : ''}${line.slice(from, start)}`, el('mark', { textContent: word }), line.slice(end, Math.max(end, to)) + (to < line.length ? ' ...' : '')),
+      el('div', {}, ...speller.suggest(word, line).map(s => b(s, act(() => change(() => fixWord(slides, word, s))), `Change ${word} to ${s}`))),
+      el('div', { className: 'more' }, b('Skip', act(() => { skipped.add(word); spelling(); }), `Skip ${word}`, 'quiet'),
+        b('Always allow', act(() => { allowed.add(word); try { localStorage.setItem('spell-allowed', JSON.stringify([...allowed])); } catch (e) { console.error(e); } spelling(); }), `Always allow ${word}`, 'quiet'),
+        b('Edit slide', () => { editing = slide; render(); $('r' + slide).scrollIntoView({ block: 'center' }); $('t' + slide)?.focus({ preventScroll: true }); }, `Edit slide ${slide + 1}`, 'quiet')));
+  }))] : []));
 }
 
 let timer;
