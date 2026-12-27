@@ -113,7 +113,7 @@ function numbering(files) {
     }
     const num = nums.get(id), list = val(num, 'w:abstractNumId'), a = lists.get(list);
     if (!a) return '';
-    const L = +(level ?? a.c.find(x => x.n === 'w:lvl' && val(x, 'w:pStyle') === style)?.a['w:ilvl'] ?? 0);
+    const L = +(level ?? a.c.find(x => style && x.n === 'w:lvl' && val(x, 'w:pStyle') === style)?.a['w:ilvl'] ?? 0);
     const over = l => num.c.find(x => x.n === 'w:lvlOverride' && +x.a['w:ilvl'] === l), def = l => kid(over(l), 'w:lvl') ?? at(a, l);
     const start = l => +(val(over(l), 'w:startOverride') ?? val(def(l), 'w:start') ?? 1);
     if (!counts.has(list)) counts.set(list, []);
@@ -143,8 +143,8 @@ export async function readNotes(buf) {
     if (auto) all.unshift([no + ' ', ...first.slice(1)]);
     if (first) paras.push({ i: paras.length, style: val(kid(p, 'w:pPr'), 'w:pStyle') ?? '', auto, all });
   }
-  const has = k => paras.some(p => p.all.some(r => r[k] && r[0].trim()));
-  return { paras, red: has(2), highlight: has(3), h1: textOf(paras.find(p => p.style.toLowerCase() === 'heading1')?.all ?? []) };
+  const h1 = paras.find(p => p.style.toLowerCase() === 'heading1'), has = k => paras.some(p => p.all.some(r => r[k] && r[0].trim()));
+  return { paras, red: has(2), highlight: has(3), h1: textOf(h1?.all.slice(+h1.auto) ?? []) };
 }
 
 /** Mark the paragraphs whose red ('red'), highlighted ('highlight') or either ('both') words go on screen. */
@@ -159,11 +159,12 @@ export function mark(notes, how) {
 // A scripture reference. With a verse any name will do (Joh. 3:16b NLV); a chapter alone needs a Bible book (Psalm 23), or "Stap 1" would be one. Same as deck.py.
 const NAME = String.raw`[A-ZÀ-Ýa-zà-ÿ]+\.?(?:(?: van| of)? [A-ZÀ-Ýa-zà-ÿ]+\.?)?`, VERSE = String.raw`(?:\d+\s?:\s?)?\d+[a-z]?`, PART = `${VERSE}(?:\\s*[-–]\\s*${VERSE})?`;
 const VERSION = String.raw`(?:\s+\(?[A-Z0-9]{2,7}(?: ?\d{2,4})?\)?)?`;
-const BOOKS = 'Gen(?:esis)?|E[kx]s?|E[kx]sodus|Exodus|Lev|Levitikus|Leviticus|Num|Numeri|Numbers|Deut|Deuteronomium|Deuteronomy|Jos|Josua|Joshua|Rigters|Judges|Rut|Ruth|Sam|Samuel|Kon|Konings|Kings|Kron|Kronieke|Chronicles|Esra|Ezra|Neh|Nehemia|Nehemiah|Ester|Esther|Job|Ps|Psalms?|Spr|Spreuke|Proverbs|Pred|Prediker|Ecclesiastes|Hooglied(?: van Salomo)?|Song of (?:Songs|Solomon)|Jes|Jesaja|Isaiah|Jer|Jeremia|Jeremiah|Klaagliedere|Lamentations|Eseg|Esegiël|Ezekiel|Daniël|Daniel|Hosea|Joël|Joel|Amos|Obadja|Obadiah|Jona|Jonah|Miga|Micah|Nahum|Habakuk|Habakkuk|Sefanja|Zephaniah|Haggai|Sagaria|Zechariah|Maleagi|Malachi|Matt|Matth?eus|Matthew|Markus|Mark|Luk|Lukas|Luke|Joh|Johannes|John|Hand|Handelinge|Acts|Rom|Romeine|Romans|Kor|Korinth?iërs|Cor|Corinthians|Gal|Galasiërs|Galatians|Ef|Efesiërs|Eph|Ephesians|Fil|Filippense|Phil|Philippians|Kol|Kolossense|Col|Colossians|Th?ess|Th?essalonisense|Thessalonians|Tim|Timoteus|Timothy|Titus|Filemon|Philemon|Heb|Hebreërs|Hebrews|Jak|Jakobus|James|Pet|Petrus|Peter|Judas|Jude|Openb|Openbaring|Rev|Revelation';
-const REF = new RegExp(`^\\s*(?:[1-3]\\.?\\s?)?(?:${NAME}\\s+\\d+\\s?:\\s?${PART}(?:\\s*[,;]\\s*${PART})*|(?:${BOOKS}|${BOOKS.toUpperCase()})\\.?\\s+\\d+(?:\\s*[-–]\\s*\\d+)?)${VERSION}\\s*$`);
+const BOOKS = 'Gen(?:esis)?|E[kx]s?|Eksodus|Exodus|Lev|Levitikus|Leviticus|Num|Numeri|Numbers|Deut|Deuteronomium|Deuteronomy|Jos|Josua|Josh|Joshua|Rig|Rigters|Judg|Judges|Rut|Ruth|Sam|Samuel|Kon|Konings|Kings|Kron|Kronieke|Chron|Chronicles|Esra|Ezra|Neh|Nehemia|Nehemiah|Est|Ester|Esther|Job|Ps|Psalms?|Spr|Spreuke|Prov|Proverbs|Pred|Prediker|Eccl|Ecclesiastes|Hoogl|Hooglied(?: van Salomo)?|Song of (?:Songs|Solomon)|Jes|Jesaja|Isa|Isaiah|Jer|Jeremia|Jeremiah|Klaagl|Klaagliedere|Lam|Lamentations|Eseg|Esegi[eë]l|Ezek|Ezekiel|Dan|Dani[eë]l|Hos|Hosea|Jo[eë]l|Am|Amos|Ob|Obad|Obadja|Obadiah|Jona|Jonah|Mig|Miga|Mic|Micah|Nah|Nahum|Hab|Habakuk|Habakkuk|Sef|Sefanja|Zeph|Zephaniah|Hag|Haggai|Sag|Sagaria|Zech|Zechariah|Mal|Maleagi|Malachi|Matt?|Matth?eus|Matthew|Mt|Mark|Markus|Luk|Lukas|Luke|Joh|Johannes|John|Hand|Handelinge|Acts|Rom|Romeine|Romans|Kor|Korinth?i[eë]rs|Cor|Corinthians|Gal|Galasi[eë]rs|Galatians|Ef|Efesi[eë]rs|Eph|Ephesians|Fil|Filippense|Phil|Philippians|Kol|Kolossense|Col|Colossians|Th?ess?|Th?essalonisense|Thessalonians|Tim|Timoteus|Timothy|Tit|Titus|Filem|Flm|Filemon|Philem|Phlm|Philemon|Heb|Hebre[eë]rs|Hebrews|Jak|Jakobus|Jas|James|Pet|Petrus|Peter|Jud|Judas|Jude|Op|Openb|Openbaring|Rev|Revelation';
+const REF = new RegExp(`^\\s*(?:[1-3]\\s?)?(?:${NAME}\\s+\\d+\\s?:\\s?${PART}(?:\\s*[,;]\\s*${PART})*|(?:${BOOKS}|${BOOKS.toUpperCase()})\\.?\\s+\\d+(?:\\s*[-–]\\s*\\d+)?)${VERSION}\\s*$`);
 export const LONG = 320;
 export const isRef = t => REF.test(t) && t.length <= 40;
-const allBold = runs => runs.every(([t, b]) => b || !t.trim());
+const word = t => /[\p{L}\d]/u.test(t);
+const allBold = runs => runs.some(r => r[1]) && runs.every(([t, b]) => b || !word(t));          // a plain full stop or space doesn't count
 const numbered = t => /^\d+\.\s+\S/.test(t);
 const LIST = /^\s*(\S{1,3})\s*[—–-]\s*(\S.*)$/;
 
@@ -189,7 +190,7 @@ export function classify(paras, series) {
     if (isRef(p.t)) {
       p.runs = oneLine(p.runs); p.t = textOf(p.runs);
       const v = [];
-      while (P[i]?.on && !P[i].sep && !isRef(P[i].t) && !(v.length && head(P[i])) && !numbered(P[i].t)) v.push(P[i++]);
+      while (P[i]?.on && !P[i].sep && !isRef(P[i].t) && !(v.length && head(P[i])) && (P[i].auto ? v.every(q => q.auto) : !numbered(P[i].t))) v.push(P[i++]);          // verses can be numbered by Word; numbered lines after a plain verse are points
       if (!v.length) { out.push({ kind: 'point', blocks: [p.runs], src: [p.i] }); continue; }
       const refs = refParts(p.t, v.length), total = v.reduce((n, q) => n + q.t.length, 0);
       if (refs || total > LONG) v.forEach((q, k) => out.push({
@@ -210,7 +211,7 @@ export function classify(paras, series) {
       else out.push({ kind: 'point', blocks: lines, src: [p.i] });
       continue;
     }
-    if (p.runs[0][1] && lines.length === 1 && textOf(p.runs.slice(1))) {          // a bold lead-in and the rest
+    if (p.runs[0][1] && lines.length === 1 && word(textOf(p.runs.slice(1)))) {          // a bold lead-in and the rest
       out.push({ kind: 'heading', blocks: [trimRuns(p.runs.slice(0, 1)), trimRuns(p.runs.slice(1))], src: [p.i] }); continue;
     }
     const blocks = [...lines], src = [p.i];            // short statements that follow each other share a slide
