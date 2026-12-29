@@ -163,6 +163,18 @@ const BOOKS = 'Gen(?:esis)?|E[kx]s?|Eksodus|Exodus|Lev|Levitikus|Leviticus|Num|N
 const REF = new RegExp(`^\\s*(?:[1-3]\\s?)?(?:${NAME}\\s+\\d+\\s?:\\s?${PART}(?:\\s*[,;]\\s*${PART})*|(?:${BOOKS}|${BOOKS.toUpperCase()})\\.?\\s+\\d+(?:\\s*[-–]\\s*\\d+)?)${VERSION}\\s*$`);
 export const LONG = 320;
 export const isRef = t => REF.test(t) && t.length <= 40;
+// A Bible reference with its verse in the same paragraph: after "sê:", a line break, a dash or a quote mark (SAID), or just a space and a capital (THEN). Same as deck.py.
+const BIBLE = `(?:[1-3]\\s?)?(?:${BOOKS}|${BOOKS.toUpperCase()})\\.?\\s+\\d+`, VERSES = `\\s?:\\s?${PART}(?:\\s*[,;]\\s*${PART})*`;
+const KNOWN = String.raw`\(?(?:AFR ?\d{2,4}|[A-Z]{2,5}\d{2,4}|NLV|NLT|NIV|ESV|N?KJV|AMPC?|Amp|MSG|Message|TPT|Passion|NASB|CSB|CEV|GNB|NRSV|RSV)\)?`;
+const SAID = new RegExp(`^(${BIBLE}(?:${VERSES})?${VERSION})(?:\\s+(?:sê|says|lui|reads))?(?:\\s*:(?!\\s?\\d)\\s*|\\s*\\n\\s*|\\s+[-–—]\\s+|\\s*(?=["“„‘«]))`);
+const THEN = new RegExp(`^(${BIBLE}${VERSES}(?![\\da-z])(?:\\s+${KNOWN}(?=\\s|[A-ZÀ-Ý][a-zà-ÿ])|(?!\\s+${KNOWN})))\\s*(?=…|\\.\\.|\\(?\\d+\\)?\\s+[A-ZÀ-Ý]|[A-ZÀ-Ý])`);          // a version can be stuck to the verse: NLVMaar
+/** {ref, at}: the reference a text starts with, and where its verse begins (the end of the text if the verse is in the next paragraph); null if there is none. */
+export function refOf(t) {
+  if (isRef(t)) return { ref: t, at: t.length };
+  const m = t.match(SAID) ?? t.match(THEN), verse = m && t.slice(m[0].length);
+  if (!m || m[1].length > 40 || verse && !/^["“„‘«]/.test(verse) && verse.split(/\s+/).length < 3) return null;
+  return { ref: m[1].replace(/\s*\n\s*/g, ' '), at: m[0].length };
+}
 const word = t => /[\p{L}\d]/u.test(t);
 const allBold = runs => runs.some(r => r[1]) && runs.every(([t, b]) => b || !word(t));          // a plain full stop or space doesn't count
 const numbered = t => /^\d+\.\s+\S/.test(t);
@@ -173,6 +185,7 @@ function linesOf(runs) {          // a paragraph with line breaks -> one block p
   for (const [t, b] of runs) t.split('\n').forEach((x, k) => { if (k) out.push([]); if (x) out[out.length - 1].push([x, b]); });
   return out.map(trimRuns).filter(l => l.length);
 }
+const after = (runs, at) => trimRuns(runs.flatMap(([t, b]) => { const x = t.slice(at); at = Math.max(0, at - t.length); return x ? [[x, b]] : []; }));          // the runs from a place in the text on
 const oneLine = runs => runs.map(([t, b]) => [t.replace(/\s*\n\s*/g, ' '), b]);          // a heading or reference is one paragraph
 function refParts(ref, n) {
   const m = ref.trim().match(new RegExp(`^(.*?\\d+)\\s?:\\s?(.+?)(${VERSION})$`)), s = m?.[2].split(',').map(x => x.trim());
@@ -183,14 +196,17 @@ function refParts(ref, n) {
 export function classify(paras, series) {
   const out = [], P = paras.map(p => ({ ...p, t: textOf(p.runs), sep: isSep(textOf(p.all)) }));
   const head = p => /^heading/i.test(p.style) && p.t.length <= 60 || allBold(p.runs) && p.t.length <= 90;
-  const plain = p => p && p.on && !p.sep && !isRef(p.t) && !head(p) && (p.auto || !numbered(p.t));          // a list Word numbered stays together on one slide
+  // a short line that is all bold stays a heading ("JOHANNES 3:16 - GOD SE LIEFDE"), unless a quote or a line break shows the verse
+  for (const p of P) { const r = refOf(p.t); p.ref = r && (r.at >= p.t.length || !head(p) || /["“„‘«\n]/.test(p.t.slice(r.ref.length, r.at + 1))) ? r : null; }
+  const plain = p => p && p.on && !p.sep && !p.ref && !head(p) && (p.auto || !numbered(p.t));          // a list Word numbered stays together on one slide
   for (let i = 0; i < P.length;) {
     const p = P[i++];
     if (!p.on || p.sep) continue;
-    if (isRef(p.t)) {
-      p.runs = oneLine(p.runs); p.t = textOf(p.runs);
+    if (p.ref && p.ref.at < p.t.length) { out.push({ kind: 'scripture', blocks: [[[p.ref.ref, true]], ...linesOf(after(trimRuns(p.runs), p.ref.at))], src: [p.i] }); continue; }
+    if (p.ref) {
+      p.runs = isRef(p.t) ? oneLine(p.runs) : [[p.ref.ref, true]]; p.t = textOf(p.runs);
       const v = [];
-      while (P[i]?.on && !P[i].sep && !isRef(P[i].t) && !(v.length && head(P[i])) && (P[i].auto ? v.every(q => q.auto) : !numbered(P[i].t))) v.push(P[i++]);          // verses can be numbered by Word; numbered lines after a plain verse are points
+      while (P[i]?.on && !P[i].sep && !P[i].ref && !(v.length && head(P[i])) && (P[i].auto ? v.every(q => q.auto) : !numbered(P[i].t))) v.push(P[i++]);          // verses can be numbered by Word; numbered lines after a plain verse are points
       if (!v.length) { out.push({ kind: 'point', blocks: [p.runs], src: [p.i] }); continue; }
       const refs = refParts(p.t, v.length), total = v.reduce((n, q) => n + q.t.length, 0);
       if (refs || total > LONG) v.forEach((q, k) => out.push({
@@ -246,6 +262,14 @@ export function gaps(paras) {
   });
   return out;
 }
+
+/** The numbered headings, when none of them is on a slide: the preacher may have forgotten to mark the main points. */
+export function missedHeads(paras) {
+  const H = paras.filter(p => { const t = textOf(p.all); return /^\d+[.)]\s+\S/.test(t) && t.length <= 90 && (allBold(p.all) || /^heading/i.test(p.style)); });
+  return H.length > 1 && !H.some(p => p.on) ? H : [];
+}
+/** Notes that put almost nothing on the slides. Preachers normally mark 10 to 30 of every 100 lines. */
+export const fewMarked = (paras, onSlides) => paras.length >= 20 && onSlides > 0 && onSlides <= 3;
 
 // ---------------------------------------------------------------- fonts
 export class Font {

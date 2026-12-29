@@ -1,4 +1,4 @@
-import { Font, Layout, makePptx, readNotes, mark, plan, gaps, classify, isSep, textOf } from './engine.js';
+import { Font, Layout, makePptx, readNotes, mark, plan, gaps, missedHeads, fewMarked, classify, isSep, textOf } from './engine.js';
 import { Problem, baseFont, drawSlide, fontFile, guess, look, packTemplate, readTemplate, toSeries } from './template.js';
 import { loadSpeller, fixWord } from './spell.js';
 
@@ -9,7 +9,7 @@ const KINDS = { point: 'Point', heading: 'Heading and text', scripture: 'Scriptu
 const fixed = s => ['cover', 'week'].includes(s.kind);
 const HEADS = { point: Infinity, heading: 1, scripture: 1 };          // lines set in the heading face, so never shown as bold
 
-let index, series, layout, template, notes, fileName, how, slides = [], undo = [], editing = -1, dirty = false;
+let index, series, layout, template, notes, fileName, how, slides = [], undo = [], editing = -1, dirty = false, passed = new Set();          // passed: warnings about the notes the person has checked
 
 // The series files are encrypted. The key is the part of the team link after #k=.
 let key;
@@ -95,7 +95,7 @@ async function open(file) {
     catch (e) { console.error(e); return fail("The series didn't load. Check your internet and try again."); }
     notes = read; fileName = file.name.replace(/\.docx$/i, '');
     how = notes.red && notes.highlight ? 'both' : notes.red ? 'red' : 'highlight';
-    undo = []; skipped = new Set();
+    undo = []; skipped = new Set(); passed = new Set();
     try { build(); } catch (e) { console.error(e); return fail("These notes couldn't be turned into slides. Send the Word file to the person who sent you the link."); }
     startSpelling();
     $('start').hidden = true; $('editor').hidden = false; scrollTo(0, 0);
@@ -137,13 +137,16 @@ function join(i) {
   const a = slides[i], b = slides[i + 1], same = a.kind === 'scripture' && b.kind === 'scripture' && textOf(a.blocks[0]) === textOf(b.blocks[0]);
   slides.splice(i, 2, { ...a, kind: a.kind === 'point' ? 'heading' : a.kind, blocks: [...a.blocks, ...b.blocks.slice(same ? 1 : 0)], src: [...new Set([...a.src, ...b.src])], check: a.check && !same ? a.check : undefined });
 }
-function add(p) {
-  const runs = p.all.map(r => [r[0], r[1]]), [s] = classify([{ ...p, runs, on: true }], series);
-  if (!s) return;
-  let at = 0;
-  slides.forEach((x, i) => { if (x.src.length && Math.min(...x.src) < p.i || i === 0 || x.kind === 'week') at = i + 1; });
-  change(() => slides.splice(at, 0, s), at);
-  $('r' + at).scrollIntoView({ block: 'center' });
+function add(...paras) {
+  let first;
+  change(() => paras.forEach(p => {
+    const runs = p.all.map(r => [r[0], r[1]]), [s] = classify([{ ...p, runs, on: true }], series);
+    if (!s) return;
+    let at = 0;
+    slides.forEach((x, i) => { if (x.src.length && Math.min(...x.src) < p.i || i === 0 || x.kind === 'week') at = i + 1; });
+    slides.splice(at, 0, s); first ??= at;
+  }));
+  $('s' + first)?.focus({ preventScroll: true }); $('r' + first)?.scrollIntoView({ block: 'center' });
 }
 
 // ---------------------------------------------------------------- drawing
@@ -218,7 +221,7 @@ function slideCard(s, i) {
 }
 
 function render() {
-  const home = new Map(), left = slides.map(() => []), gap = gaps(notes.paras.map(p => ({ ...p, on: slides.some(s => s.src.includes(p.i)) })));
+  const home = new Map(), left = slides.map(() => []), now = notes.paras.map(p => ({ ...p, on: slides.some(s => s.src.includes(p.i)) })), gap = gaps(now), heads = passed.has('heads') ? [] : missedHeads(now);
   slides.forEach((s, i) => s.src.forEach(n => { if (!home.has(n)) home.set(n, i); }));
   let at = 0;
   for (const p of notes.paras) { at = home.get(p.i) ?? at; if (!isSep(textOf(p.all))) left[at].push(p); }
@@ -237,6 +240,9 @@ function render() {
   }));
   const L = paint(), go = (text, id) => button(text, () => $(id).scrollIntoView({ block: 'center' }), 'quiet'), items = [];
   if (!notes.paras.some(p => p.on)) items.push(el('li', {}, el('span', { textContent: 'No red or highlighted text in these notes. Mark the slide text in Word, or add lines below.' })));
+  const right = k => button('Looks right', () => { passed.add(k); render(); }, 'quiet'), short = t => t.length > 60 ? t.slice(0, 57).trim() + '...' : t;
+  if (fewMarked(now, home.size) && !passed.has('few')) items.push(el('li', {}, el('span', { textContent: `Only ${home.size} of the ${now.length} lines in these notes ${home.size === 1 ? 'is' : 'are'} on a slide. Is everything marked?` }), right('few')));
+  if (heads.length) items.push(el('li', {}, el('span', { textContent: `The numbered headings aren't on a slide: ${heads.map(p => short(textOf(p.all))).join(' · ')}` }), button(heads.length === 2 ? 'Add both' : `Add all ${heads.length}`, () => add(...heads), 'quiet'), right('heads')));
   for (const p of notes.paras) if (!home.has(p.i) && !isSep(textOf(p.all)) && (gap.has(p.i) || p.on)) items.push(el('li', {},
     el('span', { textContent: `${p.on ? 'Marked, but not on a slide' : "A numbered point isn't marked"}: ${textOf(p.all).slice(0, 80)}` }), go('Show', 'n' + p.i)));
   slides.forEach((s, i) => {
