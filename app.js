@@ -161,12 +161,14 @@ function show(box, l, series, layout) {
   pic(bg).then(u => { if (box.dataset.bg === bg) box.style.backgroundImage = `url("${u}")`; }, console.error);
   box.replaceChildren(...(l.boxes ?? []).map(b => {
     const d = el('div', {}, ...b.paras.map(p => {
+      const lineHeight = cq(layout.pitch(p) * 4 / 3);
       const e = el('p', {}, ...p.runs.map(([t, fam, size, col, bold]) => {
         const s = el('span', { textContent: t }), px = size * 4 / 3;
-        Object.assign(s.style, { fontFamily: `"${series.face ?? series.slug}-${fam}"`, fontSize: cq(px), fontWeight: bold ? 700 : 400, letterSpacing: cq(layout.spc[fam] * px), color: '#' + layout.col(col) });
+        Object.assign(s.style, { fontFamily: `"${series.face ?? series.slug}-${fam}"`, fontSize: cq(px), fontWeight: bold ? 700 : 400, letterSpacing: cq(layout.spc[fam] * px), color: '#' + layout.col(col), lineHeight });
         return s;
       }));
-      Object.assign(e.style, { lineHeight: cq(layout.pitch(p) * 4 / 3), textAlign: { ctr: 'center', r: 'right', l: 'left' }[p.align], fontSize: 0 });
+      // height on the words only: on the paragraph too, its empty first letter makes every line taller
+      Object.assign(e.style, { lineHeight: 0, textAlign: { ctr: 'center', r: 'right', l: 'left' }[p.align], fontSize: 0 });
       return e;
     }));
     Object.assign(d.style, { left: cq(b.x), top: cq(b.y), width: cq(b.w) });
