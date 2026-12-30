@@ -11,13 +11,18 @@
 <meta name="theme-color" content="#08090a" media="(prefers-color-scheme: dark)">
 <title>Sermon deck hub</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=9a04d61b72">
 </head>
 <body>
 <main id="start">
   <h1>Sermon deck hub</h1>
   <p class="lead">Turn the preacher's Word notes into the series' PowerPoint.</p>
   <div id="steps">
+  <section id="saved" hidden>
+    <h2>Carry on</h2>
+    <div id="decks"></div>
+    <p class="hint">Kept in this browser, on this computer. Nothing is uploaded.</p>
+  </section>
   <fieldset><legend>1. Choose the series</legend><div id="series"></div></fieldset>
   <input type="file" id="tplfile" accept=".pptx" hidden>
   <h2>2. Add the notes</h2>
@@ -26,7 +31,7 @@
     <button class="primary" id="pick">Choose Word file</button>
     <input type="file" id="file" accept=".docx" hidden>
   </div>
-  <p class="hint">The notes stay in this browser. They are not uploaded or saved.</p>
+  <p class="hint">The notes stay in this browser, on this computer. They are not uploaded.</p>
   </div>
   <p id="error" class="bad" role="alert" hidden></p>
 </main>
@@ -45,26 +50,60 @@
   <p class="hint">The template is kept in this browser, on this computer. Other people on the team don't see it.</p>
 </main>
 
-<div id="editor" hidden>
+<main id="compare" hidden>
+  <h1>New notes</h1>
+  <p class="lead" id="newname"></p>
+  <section class="card"><h2 id="howmany"></h2><p class="hint" id="stays"></p><div id="diffs"></div></section>
+  <div class="choose">
+    <button id="use" class="primary">Use the new notes</button>
+    <button id="onebyone">Choose one by one</button>
+    <button id="keepold" class="quiet">Keep the old notes</button>
+    <button id="scratch" class="quiet">Make new slides from scratch</button>
+  </div>
+</main>
+
+<main id="editor" hidden>
   <header>
+    <button id="home" class="quiet" aria-label="Back to the start page">←</button>
     <div class="title"><h1 id="name"></h1><span class="hint" id="count"></span></div>
     <button id="undo" class="quiet">Undo</button>
-    <button id="restart">Change notes</button>
+    <button id="renew">New notes</button>
+    <input type="file" id="newfile" accept=".docx" hidden>
     <button id="download" class="primary">Download PowerPoint</button>
   </header>
-  <div id="marks" class="note" hidden>
-    <span>These notes have red text and highlighted text. Which goes on the slides?</span>
-    <div class="seg" role="group" aria-label="Text that goes on the slides">
-      <button data-m="both">Both</button><button data-m="red">Red</button><button data-m="highlight">Highlighted</button>
+  <div class="desk">
+    <div id="strip" role="listbox" aria-label="Slides"></div>
+    <div id="middle">
+      <div id="marks" class="note" hidden>
+        <span>These notes have red text and highlighted text. Which goes on the slides?</span>
+        <div class="seg" role="group" aria-label="Text that goes on the slides">
+          <button data-m="both">Both</button><button data-m="red">Red</button><button data-m="highlight">Highlighted</button>
+        </div>
+      </div>
+      <div class="page">
+        <div class="bar" role="toolbar" aria-label="This slide">
+          <select id="kind" aria-label="Slide type"></select>
+          <button id="bold" aria-pressed="false">Bold</button>
+          <button id="split">Split here</button>
+          <button id="join">Join with next</button>
+          <button id="remove">Remove</button>
+        </div>
+        <div id="stage" class="slide" role="textbox" aria-multiline="true" spellcheck="false" autocapitalize="off" autocorrect="off"></div>
+        <div class="under">
+          <span class="hint" id="which"></span>
+          <button id="up" class="quiet">Move up</button><button id="down" class="quiet">Move down</button>
+        </div>
+        <section id="checks" class="card" aria-label="Check before you download" tabindex="-1" hidden></section>
+        <p class="hint">Line breaks can differ slightly in PowerPoint. Page through the deck there before Sunday.</p>
+      </div>
     </div>
+    <aside id="notes" aria-label="Notes">
+      <p class="hint">Notes. Grey lines are not on a slide.</p>
+      <div id="lines"></div>
+    </aside>
   </div>
-  <section id="spelling" class="note" aria-label="Spelling" hidden></section>
-  <div id="checks" class="note warn" hidden></div>
-  <div class="cols" aria-hidden="true"><span>Notes (grey lines are not on a slide)</span><span>Slides</span></div>
-  <div id="rows"></div>
-  <p class="hint">Line breaks can differ slightly in PowerPoint. Page through the deck there before Sunday.</p>
-</div>
+</main>
 <div id="toast" role="status" hidden></div>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=9a04d61b72"></script>
 </body>
 </html>

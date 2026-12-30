@@ -82,11 +82,11 @@ export function* walk(e, name, stop = []) {
 
 const RED = /^[C-F][0-9A-F](?:[0-4][0-9A-F]){2}$/i;
 export const textOf = runs => runs.map(r => r[0]).join('').trim();
-const merge = runs => runs.reduce((o, [t, b]) => {
+export const merge = runs => runs.reduce((o, [t, b]) => {
   if (o.length && o[o.length - 1][1] === b) o[o.length - 1][0] += t; else o.push([t, b]);
   return o;
 }, []);
-const trimRuns = runs => {
+export const trimRuns = runs => {
   const r = merge(runs);
   if (r.length) { r[0][0] = r[0][0].trimStart(); r[r.length - 1][0] = r[r.length - 1][0].trimEnd(); }
   return r.filter(x => x[0]);
@@ -178,7 +178,7 @@ export function refOf(t) {
 const word = t => /[\p{L}\d]/u.test(t);
 const allBold = runs => runs.some(r => r[1]) && runs.every(([t, b]) => b || !word(t));          // a plain full stop or space doesn't count
 const numbered = t => /^\d+\.\s+\S/.test(t);
-const LIST = /^\s*(\S{1,3})\s*[—–-]\s*(\S.*)$/;
+export const LIST = /^\s*(\S{1,3})\s*[—–-]\s*(\S.*)$/;
 
 function linesOf(runs) {          // a paragraph with line breaks -> one block per line
   const out = [[]];

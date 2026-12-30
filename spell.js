@@ -1,5 +1,5 @@
 // Spelling for the slide text. Afrikaans first, then English. The dictionaries are read in this browser; no text is sent.
-import nspell from './spell/nspell.js';
+import nspell from './spell/nspell.js?v=9a04d61b72';
 
 /** read(name) gives the text of a file in spell/. */
 export async function loadSpeller(read) {

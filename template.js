@@ -1,6 +1,6 @@
 // A PowerPoint template -> a series the hub can use: reads its fonts, text boxes and colours, guesses what
 // each slide is for, and draws its slides. Everything happens in the browser.
-import { Font, isRef, kid, norm, parseXml, stripText, unzip, walk, zip } from './engine.js';
+import { Font, isRef, kid, norm, parseXml, stripText, unzip, walk, zip } from './engine.js?v=9a04d61b72';
 
 const dec = new TextDecoder(), enc = new TextEncoder();
 /** An error whose message is written for the person using the page. */
