@@ -1,8 +1,8 @@
-import { Font, Layout, makePptx, readNotes, mark, plan, gaps, missedHeads, fewMarked, classify, isSep, textOf, LIST } from './engine.js?v=e6e4636fb4';
-import { inOrder, isBold, letters, put, setBold, setSize, sizeOf, splitAt, tidy, wordAt } from './text.js?v=e6e4636fb4';
-import { after, alike, compare, take, wordDiff } from './merge.js?v=e6e4636fb4';
-import { Problem, baseFont, drawSlide, fontFile, guess, look, packTemplate, readTemplate, toSeries } from './template.js?v=e6e4636fb4';
-import { loadSpeller, fixWord } from './spell.js?v=e6e4636fb4';
+import { Font, Layout, makePptx, readNotes, mark, plan, gaps, missedHeads, fewMarked, classify, isSep, markOf, shownText, textOf, LIST } from './engine.js?v=046f65a32b';
+import { inList, inOrder, isBare, isBold, letters, put, renumber, setBold, setSize, sizeOf, splitAt, tidy, wordAt } from './text.js?v=046f65a32b';
+import { after, alike, compare, take, wordDiff } from './merge.js?v=046f65a32b';
+import { Problem, baseFont, drawSlide, fontFile, guess, look, packTemplate, readTemplate, toSeries } from './template.js?v=046f65a32b';
+import { loadSpeller, fixWord } from './spell.js?v=046f65a32b';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
@@ -194,7 +194,7 @@ function bring({ read, name }) {
   view('compare');
   return true;
 }
-const wordsOn = s => s.kind === 'week' ? series.week_texts[s.tpl].filter(x => x !== 'nbsp').join(' · ') : s.blocks.map(textOf).join('\n');
+const wordsOn = s => s.kind === 'week' ? series.week_texts[s.tpl].filter(x => x !== 'nbsp').join(' · ') : s.blocks.map(shownText).join('\n');
 function difference(it) {
   const was = (it.at ?? []).map(i => wordsOn(slides[i])).join('\n'), is = it.now.map(j => wordsOn(next.now[j])).join('\n'), no = it.at && `${it.at.length > 1 ? 'Slides' : 'Slide'} ${it.at.map(i => i + 1).join(', ')}`;
   const before = it.type === 'new' && after(slides, next.found.to, it.now[0]) + 1, D = wordDiff(it.type === 'moved' ? is : was, is);
@@ -203,7 +203,7 @@ function difference(it) {
   it.yes = () => tick.checked;
   return el('div', { className: 'diff' }, tick, el('div', {}, el('p', { className: 'hint', textContent: head }),
     el('p', { className: 'words' }, ...D.flatMap(([op, t]) => [op === '-' ? el('del', { textContent: t }) : op === '+' ? el('ins', { textContent: t }) : t, ' '])),
-    it.type === 'changed' && D.every(d => d[0] === ' ') ? el('p', { className: 'hint', textContent: 'The same words. The bold or the slide type is different.' }) : null,
+    it.type === 'changed' && D.every(d => d[0] === ' ') ? el('p', { className: 'hint', textContent: 'The same words. The bold, a list or the slide type is different.' }) : null,
     it.own ? el('p', { className: 'mine', textContent: 'You changed this slide yourself. The new notes replace your version.' }) : null));
 }
 function useNew(items) {
@@ -265,7 +265,7 @@ function split() {
   const s = slides[cur], [a, b] = sel ? splitAt(s.blocks, inOrder(sel.a, sel.z)[0]) : [[], []], verse = s.kind === 'scripture', check = 'Set the verse numbers for this part.';
   if (!a.length || !b.length || verse && a.length < 2) return toast('Click in the text where the next slide should start');
   if (verse) b.unshift(a[0]);
-  change(() => slides.splice(cur, 1, { ...s, blocks: a, ...(verse && { check }) }, { ...s, blocks: b, ...(verse && { check }) }), cur + 1);
+  change(() => slides.splice(cur, 1, { ...s, blocks: a, ...(verse && { check }) }, { ...s, ...(s.kind === 'heading' && markOf(b[0]) && { kind: 'statement' }), blocks: b, ...(verse && { check }) }), cur + 1);
 }
 function move(from, to) { if (from !== to) change(() => slides.splice(to, 0, ...slides.splice(from, 1)), to); }
 function add(...paras) {
@@ -293,13 +293,13 @@ function paint() {
     draw(box, l);
     no.firstChild.textContent = i + 1; no.lastChild.hidden = !bad;
     t.setAttribute('aria-selected', i === cur); t.tabIndex = i === cur ? 0 : -1;
-    t.setAttribute('aria-label', `Slide ${i + 1}${bad ? ', check this one' : ''}: ${s.blocks.map(textOf).join('. ') || (s.kind === 'week' ? 'week title' : 'series artwork')}`);
+    t.setAttribute('aria-label', `Slide ${i + 1}${bad ? ', check this one' : ''}: ${s.blocks.map(shownText).join('. ') || (s.kind === 'week' ? 'week title' : 'series artwork')}`);
   });
   if (draw(stage, L[cur])) {
     const s = slides[cur], list = s.kind === 'list' && L[cur].boxes?.length === 3 && L[cur].boxes[1].paras.every(p => p.runs[0][0] === '—');
     const P = [...stage.children].map(d => [...d.children]), name = (p, b, o) => { p.dataset.b = b; p.dataset.o = o; };          // which letters of the slide each line shows
     if (list) s.blocks.forEach((b, n) => { const t = letters(b); name(P[0][n], n, t.length - t.trimStart().length); P[1][n].contentEditable = 'false'; name(P[2][n], n, t.length - t.match(LIST)[2].length); });
-    else P.flat().forEach((p, n) => name(p, n, 0));
+    else P.flat().forEach((p, n) => name(p, n, markAt(n)));
     if (document.activeElement === stage && sel) putCursor();
   }
   return L;
@@ -323,6 +323,11 @@ function show(box, l, series, layout) {
       }));
       // height on the words only: on the paragraph too, its empty first letter makes every line taller
       Object.assign(e.style, { lineHeight: 0, textAlign: { ctr: 'center', r: 'right', l: 'left' }[p.align], fontSize: 0 });
+      if (p.indent) e.style.paddingLeft = cq(p.indent);
+      if (p.mark) {          // the page draws the mark, so the cursor can't get into it
+        const { fontFamily, fontWeight, color, fontSize } = e.firstChild.style;
+        e.dataset.mark = p.mark; Object.assign(e.style, { fontFamily, fontWeight, color }); e.style.setProperty('--size', fontSize); e.style.setProperty('--line', lineHeight);
+      }
       return e;
     }));
     Object.assign(d.style, { left: cq(b.x), top: cq(b.y), width: cq(b.w) });
@@ -354,6 +359,8 @@ strip.ondragleave = e => { if (!strip.contains(e.relatedTarget)) line(-1); };
 // ---------------------------------------------------------------- typing on the slide
 // The browser only shows the text. Every change is made in slides and drawn again, so the size and the line breaks are always the real ones.
 const lines = () => [...stage.querySelectorAll('p[data-b]')], count = b => letters(slides[cur].blocks[b]).length;
+/** How many letters of line b are its list mark, which only shows. */
+const markAt = b => stage.l?.boxes?.flatMap(x => x.paras)[b]?.cut ?? 0;
 /** A place in the page -> a place in the slide's words. */
 function placeOf(node, off) {
   const p = (node.nodeType === 1 ? node : node.parentElement).closest('p[data-b]'), r = document.createRange();
@@ -398,7 +405,13 @@ function sizeAt(blocks, b) {
   const n = heads(slides[cur]);
   return blocks[b]?.length || !b || b < n !== b - 1 < n ? sizeOf(blocks[b]) : sizeOf(blocks[b - 1]);
 }
-const write = (a, z, text) => { const r = put(slides[cur].blocks, a, z, text, sizeAt(slides[cur].blocks, a.b)); changed(r.blocks, r.at); };
+function write(a, z, text) {
+  const was = slides[cur].blocks, mark = slides[cur].kind !== 'list' && markAt(a.b) ? markOf(was[a.b]) : '';
+  if (mark && text === '\n' && isBare(was[a.b])) { text = ''; a = { b: a.b, o: 0 }; }          // Enter on an empty line ends the list
+  const r = put(was, a, z, mark ? inList(text, mark) : text, sizeAt(was, a.b));
+  if (r.blocks.length !== was.length && slides[cur].kind !== 'scripture') { const n = letters(r.blocks[r.at.b]).length; r.blocks = renumber(r.blocks, heads(slides[cur])); r.at.o += letters(r.blocks[r.at.b]).length - n; }
+  changed(r.blocks, r.at);
+}
 stage.addEventListener('beforeinput', e => {
   const t = e.inputType;
   if (accent || e.isComposing || t === 'insertCompositionText') return;
@@ -414,8 +427,9 @@ stage.addEventListener('beforeinput', e => {
     if (one && hit) [a, z] = hit;          // holding a letter for its accents puts the new letter over the old one
     return write(a, z, t === 'insertParagraph' || t === 'insertLineBreak' ? '\n' : clean(e.data ?? e.dataTransfer?.getData('text/plain') ?? ''));
   }
-  if (one && t.endsWith('Backward') && !a.o) { if (!a.b) return; a = { b: a.b - 1, o: count(a.b - 1) }; }
-  else if (one && t.endsWith('Forward') && z.o === count(z.b)) { if (z.b >= slides[cur].blocks.length - 1) return; z = { b: z.b + 1, o: 0 }; }
+  if (one && t.endsWith('Backward') && a.o && a.o <= markAt(a.b)) a = { b: a.b, o: 0 };          // first the bullet goes, then the line joins the one before it
+  else if (one && t.endsWith('Backward') && !a.o) { if (!a.b) return; a = { b: a.b - 1, o: count(a.b - 1) }; }
+  else if (one && t.endsWith('Forward') && z.o === count(z.b)) { if (z.b >= slides[cur].blocks.length - 1) return; z = { b: z.b + 1, o: markAt(z.b + 1) }; }
   else if (one && hit) [a, z] = hit;
   if (a.b !== z.b || a.o !== z.o) write(a, z, '');
 });
@@ -431,6 +445,7 @@ stage.addEventListener('compositionend', () => {          // read what the brows
   for (const p of lines()) {
     const runs = [...p.childNodes].map(x => [x.textContent.replaceAll(EMPTY, ''), x.nodeType === 1 && x.style.fontWeight === '700']).filter(r => r[0]), b = +p.dataset.b, had = got.get(b) ?? [];
     if (at && p.contains(at.focusNode)) { const r = document.createRange(); r.setStart(p, 0); r.setEnd(at.focusNode, at.focusOffset); place = { p: b, n: +p.dataset.o + r.toString().replaceAll(EMPTY, '').length }; }
+    if (!had.length && slides[cur].kind !== 'list' && +p.dataset.o) runs.unshift([letters(was[b]).slice(0, +p.dataset.o), was[b][0][1]]);
     got.set(b, b < heads(slides[cur]) && !had.length ? runs.map(([t]) => [t, was[b]?.[0]?.[1] ?? false]) : had.length ? [...had, [' — ', false], ...runs] : runs);
   }
   const keys = [...got.keys()], blocks = [...got].flatMap(([n, runs]) => setSize([runs], 0, 0, sizeAt(was, n))), b = place ? keys.indexOf(place.p) : blocks.length - 1;
@@ -597,7 +612,7 @@ function spelling(row) {
     // the next question takes the place of this one, so the keyboard stays in the list
     const act = f => () => { const n = [...$('checks').children].indexOf(document.activeElement.closest('.check')); f(); ($('checks').children[n]?.querySelector('button') ?? $('checks')).focus({ preventScroll: true }); };
     const b = (text, f, label, cls = 'quiet') => { const x = button(text, f, cls); x.setAttribute('aria-label', label); return x; };
-    row('Spelling', [`${on.length > 1 ? 'Slides' : 'Slide'} ${on.join(', ')}: ${from ? '... ' : ''}${line.slice(from, start)}`, el('mark', { textContent: word }), line.slice(end, Math.max(end, to)) + (to < line.length ? ' ...' : ''),
+    row('Spelling', [`${on.length > 1 ? 'Slides' : 'Slide'} ${on.join(', ')}: ${from ? '... ' : ''}${line.slice(from, start).replace(/^\| /, '')}`, el('mark', { textContent: word }), line.slice(end, Math.max(end, to)) + (to < line.length ? ' ...' : ''),
       el('span', { className: 'fixes' }, ...speller.suggest(word, line).map(s => b(s, act(() => { const c = cur; change(() => fixWord(slides, word, s), c); }), `Change ${word} to ${s}`, '')))],
       b('Show', () => { select(slide); sel = { a: { b: block, o: start }, z: { b: block, o: end } }; stage.focus({ preventScroll: true }); putCursor(); stage.scrollIntoView({ block: 'nearest' }); }, `Show ${word} on slide ${slide + 1}`),
       b('It’s right', act(() => { skipped.add(word); keep(); around(); }), `${word} is right`),

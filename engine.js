@@ -94,6 +94,17 @@ export const trimRuns = runs => {
   if (r.length) { r[0][0] = r[0][0].trimStart(); r[r.length - 1][0] = r[r.length - 1][0].trimEnd(); }
   return r.filter(x => x[0]);
 };
+/** A line of a list starts with its mark: a bullet, a tick, a dash, a number, or '|' for a line that only starts on the left. The mark is part of the words, so it stays with its line when someone types, splits or joins. */
+const MARK = /^(?:[•▪✓➢❖◦|*–-]|(?:(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{2,5})[.)])+\d*) /;
+export const markOf = runs => (runs ?? []).map(r => r[0]).join('').match(MARK)?.[0] ?? '';
+const isNumber = m => /[.)\d] $/.test(m);
+/** The words without the hidden mark, to show them somewhere else than on the slide. */
+export const shownText = runs => textOf(runs).replace(/^\| ?/, '');
+/** The marks of the lines that stand in a list. A heading, a point and scripture have none, and one number on its own is a statement. */
+export function marksOf(kind, blocks) {
+  const from = { heading: 1, point: Infinity, scripture: Infinity }[kind] ?? 0, M = blocks.map((b, i) => i < from ? '' : markOf(b));
+  return M.filter(isNumber).length > 1 ? M : M.map(m => isNumber(m) ? '' : m);
+}
 export const isSep = t => /^[-–—_ ]{3,}$/.test(t);
 
 const val = (e, n) => kid(e, n)?.a['w:val'];
@@ -102,7 +113,9 @@ const roman = n => [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'
 const letter = n => String.fromCharCode(97 + (n - 1) % 26).repeat(Math.ceil(n / 26));
 const COUNT = { decimal: String, decimalZero: n => String(n).padStart(2, '0'), lowerLetter: letter, upperLetter: n => letter(n).toUpperCase(), lowerRoman: roman, upperRoman: n => roman(n).toUpperCase() };
 
-/** Word keeps automatic numbers out of the text. Gives a function: paragraph -> its number as Word shows it ('2.'), or '' for none or a bullet. */
+// Word writes its bullets as letters of a symbol font
+const BULLET = { '\uf0a7': '▪', '▪': '▪', '■': '▪', '\uf0fc': '✓', '✓': '✓', '✔': '✓', '\uf0d8': '➢', '➢': '➢', '\uf076': '❖', '❖': '❖', o: '◦', '◦': '◦', '○': '◦', '-': '-', '–': '–', '—': '–' };
+/** Word keeps automatic numbers out of the text. Gives a function: paragraph -> its number or bullet as Word shows it ('2.', '•'), or ''. */
 function numbering(files) {
   const read = n => files.has(n) ? parseXml(dec.decode(files.get(n))) : { c: [] }, xml = read('word/numbering.xml');
   const styles = new Map([...walk(read('word/styles.xml'), 'w:style')].map(s => [s.a['w:styleId'], s]));
@@ -123,12 +136,14 @@ function numbering(files) {
     const n = counts.get(list);                          // lists made from the same one count on, unless Word restarts them
     if (!used.has(id)) { used.add(id); num.c.forEach(x => { if (x.n === 'w:lvlOverride' && kid(x, 'w:startOverride')) delete n[x.a['w:ilvl']]; }); }
     n[L] = (n[L] ?? start(L) - 1) + 1; n.length = L + 1;
-    if (!COUNT[val(def(L), 'w:numFmt')]) return '';
-    return (val(def(L), 'w:lvlText') ?? '').replace(/%(\d)/g, (_, k) => (COUNT[val(def(k - 1), 'w:numFmt')] ?? String)(n[k - 1] ?? start(k - 1))).trim();
+    const how = val(def(L), 'w:numFmt'), sign = (val(def(L), 'w:lvlText') ?? '').trim();
+    if (how === 'bullet') return sign && (BULLET[sign] ?? '•');
+    if (!COUNT[how]) return '';
+    return sign.replace(/%(\d)/g, (_, k) => (COUNT[val(def(k - 1), 'w:numFmt')] ?? String)(n[k - 1] ?? start(k - 1)));
   };
 }
 
-/** {paras: [{i, style, auto, all: [[text, bold, red, highlighted]]}], red, highlight, h1}; auto: Word made the number. */
+/** {paras: [{i, style, auto, bullet, all: [[text, bold, red, highlighted]]}], red, highlight, h1}; auto: Word made the number. */
 export async function readNotes(buf) {
   const files = await unzip(buf), doc = files.get('word/document.xml');
   if (!doc) throw new Error('not a Word document');
@@ -142,9 +157,9 @@ export async function readNotes(buf) {
         !!hl && hl.a['w:val'] !== 'none']);
     }
     if (!textOf(all) && p.c.some(x => gone.includes(x.n))) continue;
-    const no = numberOf(p), first = all.find(r => r[0].trim()), auto = !!no && !!first && !isRef(textOf(all));
+    const sign = numberOf(p), bullet = /^[^\w(]$/.test(sign) ? sign : '', no = bullet ? '' : sign, first = all.find(r => r[0].trim()), auto = !!no && !!first && !isRef(textOf(all));
     if (auto) all.unshift([no + ' ', ...first.slice(1)]);
-    if (first) paras.push({ i: paras.length, style: val(kid(p, 'w:pPr'), 'w:pStyle') ?? '', auto, all });
+    if (first) paras.push({ i: paras.length, style: val(kid(p, 'w:pPr'), 'w:pStyle') ?? '', auto, bullet, all });
   }
   const h1 = paras.find(p => p.style.toLowerCase() === 'heading1'), has = k => paras.some(p => p.all.some(r => r[k] && r[0].trim()));
   return { paras, red: has(2), highlight: has(3), h1: textOf(h1?.all.slice(+h1.auto) ?? []) };
@@ -188,7 +203,15 @@ function linesOf(runs) {          // a paragraph with line breaks -> one block p
   for (const [t, b] of runs) t.split('\n').forEach((x, k) => { if (k) out.push([]); if (x) out[out.length - 1].push([x, b]); });
   return out.map(trimRuns).filter(l => l.length);
 }
-const after = (runs, at) => trimRuns(runs.flatMap(([t, b]) => { const x = t.slice(at); at = Math.max(0, at - t.length); return x ? [[x, b]] : []; }));          // the runs from a place in the text on
+const cut = (runs, at) => runs.flatMap(([t, ...look]) => { const x = t.slice(at); at = Math.max(0, at - t.length); return x ? [[x, ...look]] : []; });          // the runs from a place in the text on
+const after = (runs, at) => trimRuns(cut(runs, at));
+const marked = (mark, runs) => merge([[mark + ' ', runs[0][1]], ...runs]);
+/** The lines of a paragraph with their marks: Word's bullet, or '|' for three or more short lines typed under each other. */
+function listLines(p) {
+  const L = linesOf(p.runs), typed = L.length > 2 && L.every(l => textOf(l).length <= 90);
+  if (p.item) return L.map((l, k) => marked(k ? '|' : p.bullet, l));          // a line break in a bullet stays under its words
+  return p.auto || !typed ? L : L.map((l, k) => !k && /:$/.test(textOf(l)) ? l : marked('|', l));
+}
 const oneLine = runs => runs.map(([t, b]) => [t.replace(/\s*\n\s*/g, ' '), b]);          // a heading or reference is one paragraph
 function refParts(ref, n) {
   const m = ref.trim().match(new RegExp(`^(.*?\\d+)\\s?:\\s?(.+?)(${VERSION})$`)), s = m?.[2].split(',').map(x => x.trim());
@@ -198,7 +221,8 @@ function refParts(ref, n) {
 /** Marked paragraphs -> slides: {kind, blocks: [runs, ...], src: [paragraph numbers], check?} */
 export function classify(paras, series) {
   const out = [], P = paras.map(p => ({ ...p, t: textOf(p.runs), sep: isSep(textOf(p.all)) }));
-  const head = p => /^heading/i.test(p.style) && p.t.length <= 60 || allBold(p.runs) && p.t.length <= 90;
+  P.forEach((p, i) => { p.item = !!p.bullet && [P[i - 1], P[i + 1]].some(q => q?.on && q.bullet); });          // one bullet on its own is not a list
+  const head = p => !p.item && (/^heading/i.test(p.style) && p.t.length <= 60 || allBold(p.runs) && p.t.length <= 90);
   // a short line that is all bold stays a heading ("JOHANNES 3:16 - GOD SE LIEFDE"), unless a quote or a line break shows the verse
   for (const p of P) { const r = refOf(p.t); p.ref = r && (r.at >= p.t.length || !head(p) || /["“„‘«\n]/.test(p.t.slice(r.ref.length, r.at + 1))) ? r : null; }
   const plain = p => p && p.on && !p.sep && !p.ref && !head(p) && (p.auto || !numbered(p.t));          // a list Word numbered stays together on one slide
@@ -209,7 +233,7 @@ export function classify(paras, series) {
     if (p.ref) {
       p.runs = isRef(p.t) ? oneLine(p.runs) : [[p.ref.ref, true]]; p.t = textOf(p.runs);
       const v = [];
-      while (P[i]?.on && !P[i].sep && !P[i].ref && !(v.length && head(P[i])) && (P[i].auto ? v.every(q => q.auto) : !numbered(P[i].t))) v.push(P[i++]);          // verses can be numbered by Word; numbered lines after a plain verse are points
+      while (P[i]?.on && !P[i].sep && !P[i].ref && !(v.length && head(P[i])) && (P[i].auto || P[i].item ? v.every(q => q.auto || q.item) : !numbered(P[i].t))) v.push(P[i++]);          // verses can be numbered by Word; numbered lines and bullets after a plain verse are points
       if (!v.length) { out.push({ kind: 'point', blocks: [p.runs], src: [p.i] }); continue; }
       const refs = refParts(p.t, v.length), total = v.reduce((n, q) => n + q.t.length, 0);
       if (refs || total > LONG) v.forEach((q, k) => out.push({
@@ -219,24 +243,24 @@ export function classify(paras, series) {
       continue;
     }
     const lines = linesOf(p.runs);
-    if (lines.length > 1 && lines.every(l => LIST.test(textOf(l)))) { out.push({ kind: series.list ? 'list' : 'statement', blocks: lines, src: [p.i] }); continue; }
+    if (lines.length > 1 && lines.every(l => LIST.test(textOf(l)))) { out.push({ kind: series.list ? 'list' : 'statement', blocks: series.list ? lines : listLines(p), src: [p.i] }); continue; }
     if (head(p)) {
       let j = i; const items = [];
       while (plain(P[j]) && linesOf(P[j].runs).every(l => textOf(l).length <= 90)) items.push(P[j++]);
-      const sub = items.flatMap(q => linesOf(q.runs));
+      const sub = items.flatMap(listLines);
       if (sub.length > 1) { out.push({ kind: 'heading', blocks: [oneLine(p.runs), ...sub], src: [p.i, ...items.map(q => q.i)] }); i = j; continue; }
       const m = !p.auto && !numbered(p.t) && lines.length === 1 && p.t.match(/^(.+?[.?!])\s+(\S.*)$/);
       if (m) out.push({ kind: p.t === p.t.toUpperCase() ? 'point' : 'heading', blocks: [[[m[1], true]], [[m[2], true]]], src: [p.i] });
       else out.push({ kind: 'point', blocks: lines, src: [p.i] });
       continue;
     }
-    if (p.runs[0][1] && lines.length === 1 && word(textOf(p.runs.slice(1)))) {          // a bold lead-in and the rest
+    if (!p.item && p.runs[0][1] && lines.length === 1 && word(textOf(p.runs.slice(1)))) {          // a bold lead-in and the rest
       out.push({ kind: 'heading', blocks: [trimRuns(p.runs.slice(0, 1)), trimRuns(p.runs.slice(1))], src: [p.i] }); continue;
     }
-    const blocks = [...lines], src = [p.i];            // short statements that follow each other share a slide
+    const blocks = listLines(p), src = [p.i];            // short statements that follow each other share a slide
     let n = p.t.length;
-    while (plain(P[i]) && !P[i].runs[0][1] && n + P[i].t.length <= LONG && blocks.length < 5) {
-      n += P[i].t.length; blocks.push(...linesOf(P[i].runs)); src.push(P[i++].i);
+    while (plain(P[i]) && (P[i].item || !P[i].runs[0][1]) && n + P[i].t.length <= LONG && blocks.length < 5) {
+      n += P[i].t.length; blocks.push(...listLines(P[i])); src.push(P[i++].i);
     }
     out.push({ kind: 'statement', blocks, src });
   }
@@ -345,14 +369,15 @@ export class Layout {
     return out;
   }
   pitch(p) { return p.lead ?? Math.max(...p.runs.map(r => r[2])) * this.lead; }
-  paraH(p, w) { return this.lines(p.runs, w).length * this.pitch(p) * PT; }
+  paraH(p, w) { return this.lines(p.runs, w - (p.indent ?? 0)).length * this.pitch(p) * PT; }
   widest(ps) { return Math.max(...ps.flatMap(p => p.runs.flatMap(([t, fam, sz, , b]) => t.split(/\s+/).filter(Boolean).map(x => this.width(x, fam, sz, b))))); }
   ok(p, w) {
+    w -= p.indent ?? 0;
     if (this.widest([p]) > w * SAFE) return false;
     const ls = this.lines(p.runs, w);
     return !(ls.length > 1 && ls.some(l => l.length === 1 && l[0].length <= 3) && p.runs[0][1] === 'head');
   }
-  scaled(p, fit) { const f = p.set ?? fit; return { ...p, runs: p.runs.map(r => [r[0], r[1], r1(r[2] * f), r[3], r[4]]), lead: p.lead && p.lead * f }; }
+  scaled(p, fit) { const f = p.set ?? fit; return { ...p, runs: p.runs.map(r => [r[0], r[1], r1(r[2] * f), r[3], r[4]]), lead: p.lead && p.lead * f, ...(p.list && { indent: p.indent * f }) }; }
   fit(blocks, [x0, y0, x1, y1], gap) {
     const w = x1 - x0; let f = 1;
     blocks = blocks.map(b => b.map(p => ({ ...p, set: undefined })));          // a size someone chose never changes the other text
@@ -375,7 +400,7 @@ export class Layout {
     for (let x = Math.trunc(bw); x <= Math.trunc(w); x += 8) if (same(x) && !lone(x)) return x;
     return bw;
   }
-  noOrphan(ps, w) {
+  noOrphan(ps, w, least = 0.5) {
     const short = (p, ls, wrap) => {
       const [, fam, sz, , b] = p.runs[0], last = ls[ls.length - 1];
       return ls.length > 1 && (last.length === 1 || this.width(last.join(' '), fam, sz, b) < 0.25 * wrap || ls.some(l => l.length === 1 && l[0].length <= 3));
@@ -385,28 +410,47 @@ export class Layout {
       || ks.some(k => ps.some(p => short(p, this.lines(p.runs, x * k / SAFE), x * k)));
     for (const ks of [[0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2], [0.95, 1, 1.05, 1.1], [1, 1.05], [1]]) {
       let x = w;
-      while (bad(x, ks) && x > w * 0.5) x -= 4;
+      while (bad(x, ks) && x > w * least) x -= 4;
       if (!bad(x, ks)) return x;
     }
     return w;
   }
+  /** A list is one block in the middle with its lines starting under each other: how far it starts from the left, and its width. */
+  aside(ps, w) {
+    const indent = Math.max(...ps.map(p => p.indent)), room = w - indent;
+    for (const p of ps) p.indent = indent;
+    const long = Math.max(...ps.map(p => sum(p.runs.map(([t, fam, sz, , b]) => this.width(t, fam, sz, b)))));
+    if (long <= room * SAFE) return [(room - long) / 2, w - (room - long) / 2];
+    const text = this.noOrphan(ps, room, 0.8);          // one long line doesn't make the whole list narrow
+    return [(room - text) / 2, indent + text];
+  }
   place(blocks, [x0, y0, x1, y1], gap, f, valign) {
     const w = x1 - x0, bl = blocks.map(b => b.map(p => this.scaled(p, f)));
-    const ws = bl.map(b => this.noOrphan(b, this.balanced(b, w))), hs = bl.map((b, i) => sum(b.map(p => this.paraH(p, ws[i]))));
+    const at = bl.map(b => b[0].list && this.aside(b, w)), ws = bl.map((b, i) => at[i] ? at[i][1] : this.noOrphan(b, this.balanced(b, w))), hs = bl.map((b, i) => sum(b.map(p => this.paraH(p, ws[i]))));
     const total = sum(hs) + gap * (hs.length - 1);
     let y = valign === 'mid' ? y0 + (y1 - y0 - total) / 2 : y0;
     if (bl.flat().some(p => p.set)) y = Math.max(y, y0);          // text someone made too big for its area grows down, not off the top
     const boxes = bl.map((b, i) => {
-      const box = { x: b.every(p => p.align === 'ctr') ? x0 + (w - ws[i]) / 2 : x0, y, w: ws[i], h: hs[i], paras: b };
+      const box = { x: at[i] ? x0 + at[i][0] : b.every(p => p.align === 'ctr') ? x0 + (w - ws[i]) / 2 : x0, y, w: ws[i], h: hs[i], paras: b };
       y += hs[i] + gap; return box;
     });
-    return { boxes, over: y - gap > 1060 || y - gap - total < 20 || bl.flat().some(p => p.set && this.widest([p]) > w) };
+    return { boxes, over: y - gap > 1060 || y - gap - total < 20 || bl.flat().some(p => p.set && this.widest([p]) > w - (p.indent ?? 0)) };
   }
 
-  /** Everything stands in the middle, both ways. Only scripture keeps to the top and the design's own side (Danu, 31 Dec 2026). */
+  /** Everything stands in the middle, both ways. Scripture keeps to the top and the design's own side, and the lines of a list start on the left, as in Word (Danu, 31 Dec 2026). */
   spec(sl, alt) {
     const s = this.s, k = s[sl.kind] ? sl.kind : 'statement';
-    const P = (q, fam, size, col, bold, align = 'l', lead) => ({ runs: q.map(([t, b]) => [t, fam, size, col, bold && !!b]), align, lead, size, set: q[0]?.[2] });
+    const bare = q => /^[•▪✓➢❖◦|]/.test(markOf(q)) ? 2 : 0;          // a list line someone turned into another kind of slide
+    const P = (q, fam, size, col, bold, align = 'l', lead) => ({ ...(bare(q) && { cut: 2 }), runs: cut(q, bare(q)).map(([t, b]) => [t, fam, size, col, bold && !!b]), align, lead, size, set: q[0]?.[2] });
+    const M = marksOf(k, sl.blocks), em = PT * 1.05;
+    // \ufe0e: without it PowerPoint on a Mac takes ▪ for an emoji and draws nothing
+    const line = (q, i, size, col, lead, tall) => {
+      if (!M[i]) return P(q, 'body', size, col, true, 'ctr', lead);
+      const m = M[i].trim(), mark = { '|': '', '*': '•', '▪': '▪\ufe0e' }[m] ?? m, words = cut(q, M[i].length);
+      const p = P(words.length ? words : [['\u200b', false]], 'body', size, col, true, 'l', tall);          // a new line without words still needs a height
+      return { ...p, set: q[0][2], list: true, cut: M[i].length, mark, indent: mark ? Math.max(size * em, this.width(m, 'body', size, p.runs[0][4]) + size * PT * 0.45) : 0 };
+    };
+    const bunch = (ps, apart) => ps.reduce((o, p) => { const last = o.at(-1); if (last && last[0].list === p.list && (p.list || !apart)) last.push(p); else o.push([p]); return o; }, []);
     if (k === 'point') {
       const d = s.point[alt.point++ % s.point.length];
       return { d, group: k, gap: 0, valign: 'mid', blocks: [sl.blocks.map(q => P(q, 'head', d.size, d.colour, false, 'ctr'))] };
@@ -415,7 +459,7 @@ export class Layout {
       const d = s.heading[alt.heading++ % s.heading.length], sub = sl.blocks.slice(1);
       const lead = d.sub_size * this.lead + (sub.length > 1 ? d.sub_size * 0.35 : 0);
       return { d, gap: 28, valign: 'mid', blocks: [[P(sl.blocks[0] ?? [], 'head', d.size, d.colour, false, 'ctr')],
-        ...(sub.length ? [sub.map(q => P(q, 'body', d.sub_size, d.sub_colour, true, 'ctr', lead))] : [])] };
+        ...bunch(sub.map((q, i) => line(q, i + 1, d.sub_size, d.sub_colour, lead, lead)))] };
     }
     const d = s[k];
     if (k === 'scripture') {
@@ -423,8 +467,8 @@ export class Layout {
       return { d, group: k, gap: d.gap ?? 36, valign: 'top', blocks: [[P(sl.blocks[0] ?? [], 'head', d.ref_size, d.ref_colour, false, d.align)],
         ...(v.length ? [v.map(q => P(q, 'body', d.size, d.colour, true, d.align))] : [])] };
     }
-    const ps = sl.blocks.map(q => P(q, 'body', d.size, d.colour, true, 'ctr'));
-    return { d, group: 'statement', gap: d.gap ?? 0, valign: 'mid', blocks: d.gap ? ps.map(p => [p]) : [ps] };
+    const ps = sl.blocks.map((q, i) => line(q, i, d.size, d.colour, undefined, d.size * (this.lead + 0.35)));
+    return { d, group: 'statement', gap: d.gap || (M.some(Boolean) ? 28 : 0), valign: 'mid', blocks: bunch(ps, d.gap) };
   }
   list(sl) {                      // letters right-aligned, dashes, text left-aligned: three boxes, one line pitch
     const d = this.s.list, [x0, y0, x1, y1] = d.area, set = sl.blocks[0]?.[0]?.[2]; let size = r1(d.size * (set ?? 1)), lw, tw, dw, gap;
@@ -473,12 +517,13 @@ const xesc = s => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replaceAll('&',
 function boxXml(L, id, b, anchor) {
   const R = Math.round, emu = L.s.emu ?? PX, k = emu / PX, attr = f => xesc(f.family).replaceAll('"', '&quot;'), name = { head: attr(L.s.fonts.head), body: attr(L.s.fonts.body) };
   const paras = b.paras.map(p => {
-    const rs = p.runs.map(([t, fam, sz, col, bold]) => {
+    const no = isNumber(p.mark + ' '), side = p.indent ? ` marL="${R(p.indent * emu)}"${p.mark ? ` indent="-${R(p.indent * emu)}"` : ''}` : '';
+    const rs = p.runs.map(([t, fam, sz, col, bold], i) => {
       const spc = L.spc[fam] ? ` spc="${R(L.spc[fam] * sz * k * 100)}"` : '', f = name[fam];
       return `<a:r><a:rPr lang="af-ZA" sz="${R(sz * k * 100)}"${spc}${bold ? ' b="1"' : ''}><a:solidFill><a:srgbClr val="${L.col(col)}"/></a:solidFill>`
-        + `<a:latin typeface="${f}"/><a:ea typeface="${f}"/><a:cs typeface="${f}"/><a:sym typeface="${f}"/></a:rPr><a:t>${xesc(t)}</a:t></a:r>`;
+        + `<a:latin typeface="${f}"/><a:ea typeface="${f}"/><a:cs typeface="${f}"/><a:sym typeface="${f}"/></a:rPr><a:t>${xesc(no && !i ? `${p.mark}\t${t}` : t)}</a:t></a:r>`;
     }).join('');
-    return `<a:p><a:pPr algn="${p.align}"><a:lnSpc><a:spcPts val="${R(L.pitch(p) * k * 100)}"/></a:lnSpc><a:spcBef><a:spcPct val="0"/></a:spcBef></a:pPr>${rs}</a:p>`;
+    return `<a:p><a:pPr${side} algn="${p.align}"><a:lnSpc><a:spcPts val="${R(L.pitch(p) * k * 100)}"/></a:lnSpc><a:spcBef><a:spcPct val="0"/></a:spcBef>${p.mark && !no ? `<a:buFont typeface="Arial"/><a:buChar char="${p.mark}"/>` : ''}</a:pPr>${rs}</a:p>`;
   }).join('');
   return `<p:sp><p:nvSpPr><p:cNvPr name="TextBox ${id}" id="${id}"/><p:cNvSpPr txBox="true"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm rot="0">`
     + `<a:off x="${R(b.x * emu)}" y="${R(b.y * emu)}"/><a:ext cx="${R(b.w * emu)}" cy="${R(b.h * emu)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>`

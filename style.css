@@ -199,7 +199,8 @@ header { position: sticky; top: 0; z-index: 2; background: var(--bg); display: f
 .chip { background: var(--warn-bg); color: var(--warn); border-radius: var(--r-pill); padding: 2px 8px; font-size: 12px; }
 .slide { container-type: inline-size; position: relative; aspect-ratio: 16/9; overflow: hidden; border-radius: var(--r-sm); background: var(--surface-2) center/100% 100%; }
 .slide div { position: absolute; font-kerning: none; font-variant-ligatures: none; }
-.slide p { margin: 0; white-space: pre-wrap; }
+.slide p { margin: 0; position: relative; white-space: pre-wrap; }
+.slide p[data-mark]::before { content: attr(data-mark); position: absolute; left: 0; top: 0; font-size: var(--size); line-height: var(--line); }
 .edit { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: var(--s3); margin-top: var(--s2); }
 .edit label { display: block; font-size: 13px; color: var(--text-2); margin-bottom: var(--s2); }
 .edit select { display: block; width: 100%; font-size: 16px; padding: 9px 12px; margin-top: var(--s1); }

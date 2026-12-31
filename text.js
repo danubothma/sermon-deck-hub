@@ -1,5 +1,5 @@
 // Changing the words of a slide at the cursor. A place is { b: which paragraph, o: how many letters into it }; a paragraph is [[text, bold], ...], with a size as third when someone chose one. A paragraph has one size.
-import { merge, run, trimRuns, textOf } from './engine.js?v=e6e4636fb4';
+import { markOf, merge, run, trimRuns, textOf } from './engine.js?v=046f65a32b';
 
 export const letters = runs => (runs ?? []).map(r => r[0]).join('');
 const part = (runs, from, to = Infinity) => {
@@ -45,8 +45,24 @@ export function wordAt(blocks, { b, o }) {
   return x < y ? [{ b, o: x }, { b, o: y }] : null;
 }
 
+/** A list line without words: only its mark. */
+export const isBare = runs => !!markOf(runs) && !letters(runs).slice(markOf(runs).length).trim();
 /** No empty paragraphs, and no spaces at the ends of a paragraph. */
-export const tidy = blocks => blocks.map(trimRuns).filter(b => textOf(b));
-/** The paragraphs before and after the cursor. */
-export const splitAt = (blocks, { b, o }) => [
-  tidy([...blocks.slice(0, b), part(blocks[b] ?? [], 0, o)]), tidy([part(blocks[b] ?? [], o), ...blocks.slice(b + 1)])];
+export const tidy = blocks => blocks.filter(b => !isBare(b)).map(trimRuns).filter(b => textOf(b));
+/** Lines added to a list, or taken out: the numbers under the first one count on again. from: the first line that can be in a list. */
+export const renumber = (blocks, from = 0) => {
+  let last = null;
+  return blocks.map((r, b) => {
+    const [, n, end] = (b < from ? '' : letters(r)).match(/^(\d{1,3})([.)]) /) ?? [];
+    if (!n) { last = null; return r; }
+    const want = last === null ? +n : last + 1; last = want;
+    return want === +n ? r : merge([run(`${want}${end} `, r[0][1], sizeOf(r)), ...part(r, n.length + 2)]);
+  });
+};
+/** Text for a list line: every new line in it gets the mark of the list, unless it is empty. */
+export const inList = (text, mark) => text.split('\n').map((t, i) => i ? mark + t.slice(markOf([[t]]).length) : t).join('\n');
+/** The paragraphs before and after the cursor. A list line keeps its mark. */
+export function splitAt(blocks, { b, o }) {
+  if (o <= markOf(blocks[b]).length) o = 0;
+  return [tidy([...blocks.slice(0, b), part(blocks[b] ?? [], 0, o)]), tidy([part(blocks[b] ?? [], o), ...blocks.slice(b + 1)])];
+}

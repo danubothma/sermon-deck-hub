@@ -1,7 +1,7 @@
 // New notes for slides someone has already worked on. base: the slides the old notes gave. slides: what they are now; from says which of base each one was made of.
 // now: the slides the new notes give. A slide only changes where the notes changed, so the person's own work on the other slides stays.
-import { isSep, norm, textOf } from './engine.js?v=e6e4636fb4';
-import { tidy } from './text.js?v=e6e4636fb4';
+import { isSep, norm, textOf } from './engine.js?v=046f65a32b';
+import { tidy } from './text.js?v=046f65a32b';
 
 const key = s => JSON.stringify([s.kind, s.tpl ?? 0, tidy(s.blocks)]);
 const words = t => norm(t).split(' ').filter(Boolean);
