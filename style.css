@@ -154,6 +154,9 @@ header { position: sticky; top: 0; z-index: 2; background: var(--bg); display: f
 .bar { display: inline-flex; flex-wrap: wrap; gap: 2px; max-width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: var(--s1); margin-bottom: var(--s3); }
 .bar button, .bar select { min-height: 36px; padding: 6px 12px; border-color: transparent; border-radius: 6px; background: none; }
 .bar select { background: var(--surface-2); max-width: 220px; }
+.size { display: inline-flex; }
+.size button { padding: 6px 13px; font-size: 18px; line-height: 1; }
+.size input { width: 52px; min-height: 36px; font: inherit; font-size: 16px; color: var(--text); text-align: center; background: var(--surface-2); border: 1px solid transparent; border-radius: 6px; padding: 4px; }
 .bar button:hover:enabled { background: var(--surface-2); }
 .bar button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-text); }
 #stage { cursor: text; }
@@ -226,7 +229,7 @@ header { position: sticky; top: 0; z-index: 2; background: var(--bg); display: f
   .th.before::before, .th.after::after { top: 0; bottom: 0; right: auto; left: -7px; width: 3px; height: auto; }
   .th.after::after { left: auto; right: -7px; }
   .bar { display: flex; }
-  .bar button, .bar select { min-height: 44px; }
+  .bar button, .bar select, .size input { min-height: 44px; }
   .under button, .check button, .p button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

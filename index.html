@@ -11,7 +11,7 @@
 <meta name="theme-color" content="#08090a" media="(prefers-color-scheme: dark)">
 <title>Sermon deck hub</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=9a04d61b72">
+<link rel="stylesheet" href="style.css?v=e6e4636fb4">
 </head>
 <body>
 <main id="start">
@@ -83,6 +83,11 @@
       <div class="page">
         <div class="bar" role="toolbar" aria-label="This slide">
           <select id="kind" aria-label="Slide type"></select>
+          <span class="size" role="group" aria-label="Text size">
+            <button id="smaller" aria-label="Smaller text">−</button>
+            <input id="size" inputmode="numeric" autocomplete="off" aria-label="Text size" title="Type a size. Leave it empty for the automatic size.">
+            <button id="larger" aria-label="Larger text">+</button>
+          </span>
           <button id="bold" aria-pressed="false">Bold</button>
           <button id="split">Split here</button>
           <button id="join">Join with next</button>
@@ -104,6 +109,6 @@
   </div>
 </main>
 <div id="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=9a04d61b72"></script>
+<script type="module" src="app.js?v=e6e4636fb4"></script>
 </body>
 </html>

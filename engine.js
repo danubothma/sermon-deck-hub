@@ -82,8 +82,11 @@ export function* walk(e, name, stop = []) {
 
 const RED = /^[C-F][0-9A-F](?:[0-4][0-9A-F]){2}$/i;
 export const textOf = runs => runs.map(r => r[0]).join('').trim();
-export const merge = runs => runs.reduce((o, [t, b]) => {
-  if (o.length && o[o.length - 1][1] === b) o[o.length - 1][0] += t; else o.push([t, b]);
+/** A run on a slide is [text, bold], or [text, bold, size] when a person chose the size: 1.2 is 1.2 times the size in the design. */
+export const run = (t, b, size) => size ? [t, b, size] : [t, b];
+export const merge = runs => runs.reduce((o, [t, b, size]) => {
+  const last = o[o.length - 1];
+  if (last && last[1] === b && last[2] === size) last[0] += t; else o.push(run(t, b, size));
   return o;
 }, []);
 export const trimRuns = runs => {
@@ -150,7 +153,7 @@ export async function readNotes(buf) {
 /** Mark the paragraphs whose red ('red'), highlighted ('highlight') or either ('both') words go on screen. */
 export function mark(notes, how) {
   for (const p of notes.paras) {
-    p.runs = trimRuns(p.all.filter(r => (how !== 'highlight' && r[2]) || (how !== 'red' && r[3])));
+    p.runs = trimRuns(p.all.filter(r => (how !== 'highlight' && r[2]) || (how !== 'red' && r[3])).map(([t, b]) => [t, b]));
     p.on = !!textOf(p.runs);
   }
 }
@@ -349,9 +352,10 @@ export class Layout {
     const ls = this.lines(p.runs, w);
     return !(ls.length > 1 && ls.some(l => l.length === 1 && l[0].length <= 3) && p.runs[0][1] === 'head');
   }
-  scaled(p, f) { return { ...p, runs: p.runs.map(r => [r[0], r[1], r1(r[2] * f), r[3], r[4]]), lead: p.lead && p.lead * f }; }
+  scaled(p, fit) { const f = p.set ?? fit; return { ...p, runs: p.runs.map(r => [r[0], r[1], r1(r[2] * f), r[3], r[4]]), lead: p.lead && p.lead * f }; }
   fit(blocks, [x0, y0, x1, y1], gap) {
     const w = x1 - x0; let f = 1;
+    blocks = blocks.map(b => b.map(p => ({ ...p, set: undefined })));          // a size someone chose never changes the other text
     while (f > 0.6) {
       const bl = blocks.map(b => b.map(p => this.scaled(p, f)));
       if (sum(bl.flat().map(p => this.paraH(p, w))) + gap * (bl.length - 1) <= y1 - y0 && bl.flat().every(p => this.ok(p, w))) break;
@@ -391,38 +395,39 @@ export class Layout {
     const ws = bl.map(b => this.noOrphan(b, this.balanced(b, w))), hs = bl.map((b, i) => sum(b.map(p => this.paraH(p, ws[i]))));
     const total = sum(hs) + gap * (hs.length - 1);
     let y = valign === 'mid' ? y0 + (y1 - y0 - total) / 2 : y0;
+    if (bl.flat().some(p => p.set)) y = Math.max(y, y0);          // text someone made too big for its area grows down, not off the top
     const boxes = bl.map((b, i) => {
       const box = { x: b.every(p => p.align === 'ctr') ? x0 + (w - ws[i]) / 2 : x0, y, w: ws[i], h: hs[i], paras: b };
       y += hs[i] + gap; return box;
     });
-    return { boxes, over: y - gap > 1060 || y - gap - total < 20 };
+    return { boxes, over: y - gap > 1060 || y - gap - total < 20 || bl.flat().some(p => p.set && this.widest([p]) > w) };
   }
 
+  /** Everything stands in the middle, both ways. Only scripture keeps to the top and the design's own side (Danu, 31 Dec 2026). */
   spec(sl, alt) {
     const s = this.s, k = s[sl.kind] ? sl.kind : 'statement';
-    const runs = (q, fam, size, col, bold) => q.map(([t, b]) => [t, fam, size, col, bold && !!b]);
-    const P = (r, align = 'l', lead) => ({ runs: r, align, lead });
+    const P = (q, fam, size, col, bold, align = 'l', lead) => ({ runs: q.map(([t, b]) => [t, fam, size, col, bold && !!b]), align, lead, size, set: q[0]?.[2] });
     if (k === 'point') {
       const d = s.point[alt.point++ % s.point.length];
-      return { d, group: k, gap: 0, valign: 'mid', blocks: [sl.blocks.map(q => P(runs(q, 'head', d.size, d.colour), 'ctr'))] };
+      return { d, group: k, gap: 0, valign: 'mid', blocks: [sl.blocks.map(q => P(q, 'head', d.size, d.colour, false, 'ctr'))] };
     }
     if (k === 'heading') {
-      const d = s.heading[alt.heading++ % s.heading.length], al = d.align ?? 'l', sub = sl.blocks.slice(1);
+      const d = s.heading[alt.heading++ % s.heading.length], sub = sl.blocks.slice(1);
       const lead = d.sub_size * this.lead + (sub.length > 1 ? d.sub_size * 0.35 : 0);
-      return { d, gap: 28, valign: d.valign ?? 'top', blocks: [[P(runs(sl.blocks[0] ?? [], 'head', d.size, d.colour), al)],
-        ...(sub.length ? [sub.map(q => P(runs(q, 'body', d.sub_size, d.sub_colour, true), al, lead))] : [])] };
+      return { d, gap: 28, valign: 'mid', blocks: [[P(sl.blocks[0] ?? [], 'head', d.size, d.colour, false, 'ctr')],
+        ...(sub.length ? [sub.map(q => P(q, 'body', d.sub_size, d.sub_colour, true, 'ctr', lead))] : [])] };
     }
     const d = s[k];
     if (k === 'scripture') {
       const v = sl.blocks.slice(1);
-      return { d, group: k, gap: d.gap ?? 36, valign: 'top', blocks: [[P(runs(sl.blocks[0] ?? [], 'head', d.ref_size, d.ref_colour), d.align)],
-        ...(v.length ? [v.map(q => P(runs(q, 'body', d.size, d.colour, true), d.align))] : [])] };
+      return { d, group: k, gap: d.gap ?? 36, valign: 'top', blocks: [[P(sl.blocks[0] ?? [], 'head', d.ref_size, d.ref_colour, false, d.align)],
+        ...(v.length ? [v.map(q => P(q, 'body', d.size, d.colour, true, d.align))] : [])] };
     }
-    const ps = sl.blocks.map(q => P(runs(q, 'body', d.size, d.colour, true), d.align ?? 'ctr'));
+    const ps = sl.blocks.map(q => P(q, 'body', d.size, d.colour, true, 'ctr'));
     return { d, group: 'statement', gap: d.gap ?? 0, valign: 'mid', blocks: d.gap ? ps.map(p => [p]) : [ps] };
   }
   list(sl) {                      // letters right-aligned, dashes, text left-aligned: three boxes, one line pitch
-    const d = this.s.list, [x0, y0, x1, y1] = d.area; let size = d.size, lw, tw, dw, gap;
+    const d = this.s.list, [x0, y0, x1, y1] = d.area, set = sl.blocks[0]?.[0]?.[2]; let size = r1(d.size * (set ?? 1)), lw, tw, dw, gap;
     const rows = sl.blocks.map(b => {
       const [, l, rest] = textOf(b).match(LIST), m = rest.match(/^(\S+?[.:!?])\s*(.*)$/);
       return m ? [l, m[1], m[2]] : [l, '', rest];
@@ -431,14 +436,14 @@ export class Layout {
       tw = Math.max(...rows.map(([, w, q]) => this.width(w + ' ', 'body', size, true) + this.width(q, 'body', size)));
       lw = Math.max(...rows.map(r => this.width(r[0], 'head', size * 1.6)));
       dw = this.width('—', 'body', size); gap = size * PT * 0.5;
-      if (lw + dw + tw + 2 * gap <= (x1 - x0) * SAFE || size <= 32) break;
+      if (lw + dw + tw + 2 * gap <= (x1 - x0) * SAFE || size <= 32 || set) break;
     }
     const lead = size * 1.6 * this.lead, h = lead * PT * rows.length, y = y0 + (y1 - y0 - h) / 2, dx = x0 + lw + gap, tx = dx + dw + gap;
-    const box = (x, w, align, f) => ({ x, y, w, h, paras: rows.map(r => ({ align, lead, runs: f(r) })) });
+    const box = (x, w, align, f) => ({ x, y, w, h, paras: rows.map(r => ({ align, lead, size: d.size, runs: f(r) })) });
     return { boxes: [box(x0, lw, 'r', r => [[r[0], 'head', size * 1.6, d.letter_colour, false]]),
       box(dx, dw + 4, 'l', () => [['—', 'body', size, d.colour, false]]),
       box(tx, x1 - tx, 'l', r => [[r[1] + ' ', 'body', size, d.colour, true], [r[2], 'body', size, d.colour, false]].filter(q => q[0].trim()))],
-      over: h > y1 - y0 };
+      over: h > y1 - y0 || !!set && lw + dw + tw + 2 * gap > x1 - x0 };
   }
 
   /** One {tpl, boxes, over} per slide; boxes is null for a template slide used as it is. */
@@ -457,7 +462,7 @@ export class Layout {
     return S.map(sp => {
       if (!sp.d) return sp;
       const f = gf[sp.group] ?? sp.f;
-      return { tpl: sp.d.slide, ...memo(['place', sp.blocks, sp.d.area, sp.gap, f, sp.valign], () => this.place(sp.blocks, sp.d.area, sp.gap, f, sp.valign)) };
+      return { tpl: sp.d.slide, anchor: sp.valign === 'mid' ? 'ctr' : 't', ...memo(['place', sp.blocks, sp.d.area, sp.gap, f, sp.valign], () => this.place(sp.blocks, sp.d.area, sp.gap, f, sp.valign)) };
     });
   }
 }
@@ -465,7 +470,7 @@ export class Layout {
 // ---------------------------------------------------------------- PowerPoint
 const xesc = s => s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-function boxXml(L, id, b) {
+function boxXml(L, id, b, anchor) {
   const R = Math.round, emu = L.s.emu ?? PX, k = emu / PX, attr = f => xesc(f.family).replaceAll('"', '&quot;'), name = { head: attr(L.s.fonts.head), body: attr(L.s.fonts.body) };
   const paras = b.paras.map(p => {
     const rs = p.runs.map(([t, fam, sz, col, bold]) => {
@@ -477,7 +482,7 @@ function boxXml(L, id, b) {
   }).join('');
   return `<p:sp><p:nvSpPr><p:cNvPr name="TextBox ${id}" id="${id}"/><p:cNvSpPr txBox="true"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm rot="0">`
     + `<a:off x="${R(b.x * emu)}" y="${R(b.y * emu)}"/><a:ext cx="${R(b.w * emu)}" cy="${R(b.h * emu)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>`
-    + `<p:txBody><a:bodyPr anchor="t" rtlCol="false" tIns="0" lIns="0" bIns="0" rIns="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`;
+    + `<p:txBody><a:bodyPr anchor="${anchor}" rtlCol="false" tIns="0" lIns="0" bIns="0" rIns="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`;
 }
 
 /** Takes the sample words off a template slide. A shape with a fill of its own stays, empty. */
@@ -501,7 +506,7 @@ export async function makePptx(template, layout, slides) {
     if (s.boxes) {
       x = stripText(x).replace(/<p:timing(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/p:timing>)/, '');
       const id = Math.max(...[...x.matchAll(/ id="(\d+)"/g)].map(m => +m[1])) + 1;
-      x = x.replace('</p:spTree>', () => s.boxes.map((b, k) => boxXml(layout, id + k, b)).join('') + '</p:spTree>');
+      x = x.replace('</p:spTree>', () => s.boxes.map((b, k) => boxXml(layout, id + k, b, s.anchor ?? 't')).join('') + '</p:spTree>');
     }
     put(`ppt/slides/slide${i + 1}.xml`, x); put(`ppt/slides/_rels/slide${i + 1}.xml.rels`, src[s.tpl].rels);
   });

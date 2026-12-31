@@ -1,8 +1,8 @@
-import { Font, Layout, makePptx, readNotes, mark, plan, gaps, missedHeads, fewMarked, classify, isSep, textOf, LIST } from './engine.js?v=9a04d61b72';
-import { inOrder, isBold, letters, put, setBold, splitAt, tidy, wordAt } from './text.js?v=9a04d61b72';
-import { after, alike, compare, take, wordDiff } from './merge.js?v=9a04d61b72';
-import { Problem, baseFont, drawSlide, fontFile, guess, look, packTemplate, readTemplate, toSeries } from './template.js?v=9a04d61b72';
-import { loadSpeller, fixWord } from './spell.js?v=9a04d61b72';
+import { Font, Layout, makePptx, readNotes, mark, plan, gaps, missedHeads, fewMarked, classify, isSep, textOf, LIST } from './engine.js?v=e6e4636fb4';
+import { inOrder, isBold, letters, put, setBold, setSize, sizeOf, splitAt, tidy, wordAt } from './text.js?v=e6e4636fb4';
+import { after, alike, compare, take, wordDiff } from './merge.js?v=e6e4636fb4';
+import { Problem, baseFont, drawSlide, fontFile, guess, look, packTemplate, readTemplate, toSeries } from './template.js?v=e6e4636fb4';
+import { loadSpeller, fixWord } from './spell.js?v=e6e4636fb4';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
@@ -379,21 +379,26 @@ let accent = false;          // an accent is being typed (^ then e): leave the p
 /** Where the cursor really is. The browser reports a move a moment late, so every action looks for itself first. */
 function readCursor() {
   const s = getSelection();
-  if (accent || !s.rangeCount || !stage.contains(s.anchorNode) || !stage.contains(s.focusNode)) return;
+  if (accent || document.activeElement !== stage || !s.rangeCount || !stage.contains(s.anchorNode) || !stage.contains(s.focusNode)) return;
   sel = { a: placeOf(s.anchorNode, s.anchorOffset), z: placeOf(s.focusNode, s.focusOffset) };
   return true;
 }
-document.addEventListener('selectionchange', () => { if (readCursor()) boldButton(); });
+document.addEventListener('selectionchange', () => { if (readCursor()) buttons(); });
 let later;
 function changed(blocks, at) {
   const s = slides[cur], now = Date.now();
   if (typing?.cur !== cur || now - typing.t > 1500) save();
   typing = { cur, t: now };
   s.blocks = blocks; delete s.check; sel = { a: at, z: at };
-  paint(); title(); boldButton(); keep();
+  paint(); title(); buttons(); keep();
   clearTimeout(later); later = setTimeout(around, 600);          // the lists wait until the word is finished
 }
-const write = (a, z, text) => { const r = put(slides[cur].blocks, a, z, text); changed(r.blocks, r.at); };
+/** The size for words on line b. An empty line takes the one before it, but text under a heading doesn't take the heading's. */
+function sizeAt(blocks, b) {
+  const n = heads(slides[cur]);
+  return blocks[b]?.length || !b || b < n !== b - 1 < n ? sizeOf(blocks[b]) : sizeOf(blocks[b - 1]);
+}
+const write = (a, z, text) => { const r = put(slides[cur].blocks, a, z, text, sizeAt(slides[cur].blocks, a.b)); changed(r.blocks, r.at); };
 stage.addEventListener('beforeinput', e => {
   const t = e.inputType;
   if (accent || e.isComposing || t === 'insertCompositionText') return;
@@ -428,7 +433,7 @@ stage.addEventListener('compositionend', () => {          // read what the brows
     if (at && p.contains(at.focusNode)) { const r = document.createRange(); r.setStart(p, 0); r.setEnd(at.focusNode, at.focusOffset); place = { p: b, n: +p.dataset.o + r.toString().replaceAll(EMPTY, '').length }; }
     got.set(b, b < heads(slides[cur]) && !had.length ? runs.map(([t]) => [t, was[b]?.[0]?.[1] ?? false]) : had.length ? [...had, [' — ', false], ...runs] : runs);
   }
-  const keys = [...got.keys()], blocks = [...got.values()], b = place ? keys.indexOf(place.p) : blocks.length - 1;
+  const keys = [...got.keys()], blocks = [...got].flatMap(([n, runs]) => setSize([runs], 0, 0, sizeAt(was, n))), b = place ? keys.indexOf(place.p) : blocks.length - 1;
   stage.l = null; changed(blocks, { b, o: Math.min(place?.n ?? Infinity, letters(blocks[b]).length) });
 });
 stage.onkeydown = e => {
@@ -454,10 +459,40 @@ function bold() {
   if (!r) return toast(sel && sel.a.b < heads(S) && sel.z.b < heads(S) ? 'This line is always in the heading letters' : 'Select the words to make bold');
   save(); S.blocks = setBold(S.blocks, ...r, !isBold(S.blocks, ...r)); keep(); render(); sel = at; stage.focus({ preventScroll: true }); putCursor();
 }
-function boldButton() { const r = forBold(); $('bold').setAttribute('aria-pressed', !!r && isBold(slides[cur].blocks, ...r)); }
+function buttons() {
+  const r = forBold(), n = sizes().map(p => p.now), low = Math.min(...n);
+  $('bold').setAttribute('aria-pressed', !!r && isBold(slides[cur].blocks, ...r));
+  $('size').value = n.length ? low + (low < Math.max(...n) ? '+' : '') : '';
+  $('smaller').disabled = $('size').disabled = $('larger').disabled = !n.length;
+}
 
-for (const id of ['bold', 'split', 'join', 'remove']) $(id).onpointerdown = e => e.preventDefault();          // the cursor stays on the slide
+/** The lines the size buttons work on: where the cursor is or what is selected, else the whole slide. A letter list has one size. */
+function sizes() {
+  const S = slides[cur], boxes = stage.l?.boxes ?? [], list = S.kind === 'list' && stage.querySelector('[contenteditable=false]');
+  const [a, z] = sel && !list ? inOrder(sel.a, sel.z) : [{ b: 0 }, { b: Infinity }];
+  return (list ? boxes[2].paras : boxes.flatMap(b => b.paras)).map((p, b) => ({ b, now: Math.round(p.runs[0][2]), size: p.size })).filter(p => p.b >= a.b && p.b <= z.b && letters(S.blocks[p.b]));
+}
+/** to: the size now -> the new one, or nothing for the automatic size. */
+function resize(to) {
+  readCursor();
+  const S = slides[cur], P = sizes();
+  if (!P.length) return;
+  save();
+  for (const { b, now, size } of P) { const n = to(now); S.blocks = setSize(S.blocks, b, b, n && Math.min(200, Math.max(16, n)) / size); }
+  keep(); render();
+}
+
+for (const id of ['bold', 'smaller', 'larger', 'split', 'join', 'remove']) $(id).onpointerdown = e => e.preventDefault();          // the cursor stays on the slide
 $('bold').onclick = bold;
+$('smaller').onclick = () => resize(n => n - 2);
+$('larger').onclick = () => resize(n => n + 2);
+$('size').onfocus = e => e.target.select();
+$('size').onchange = e => { const t = e.target.value.trim(), n = Math.round(+t.replace(',', '.')); if (!t) resize(() => undefined); else if (n > 0) resize(() => n); else buttons(); };
+$('size').onkeydown = e => {
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); resize(n => n + (e.key === 'ArrowUp' ? 2 : -2)); }
+  else if (e.key === 'Escape') { buttons(); e.target.blur(); }
+  else if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); if (sel) { stage.focus({ preventScroll: true }); putCursor(); } }
+};
 $('split').onclick = split;
 $('join').onclick = () => { leave(); change(() => join(cur)); };
 $('remove').onclick = () => { if (slides.length < 2) return toast('This is the only slide'); change(() => slides.splice(cur, 1)); toast('Slide removed. Undo brings it back.'); };
@@ -481,7 +516,7 @@ function render() {
   $('which').textContent = `Slide ${cur + 1}. ${free ? 'Click on the slide and type.' : 'This one comes from the series.'}`;
   $('marks').hidden = !(notes.red && notes.highlight);
   document.querySelectorAll('[data-m]').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === how));
-  boldButton(); around();
+  buttons(); around();
   const at = deck.id + cur;
   if (at === shown) return;
   shown = at; strip.children[cur].scrollIntoView({ block: 'nearest', inline: 'nearest' }); $('middle').scrollTop = 0;
@@ -524,7 +559,7 @@ function checks(now, home, gap) {
   const over = [...strip.children].map(t => t.lastChild.l?.over);
   slides.forEach((s, i) => {
     if (s.check) row('Check', `Slide ${i + 1}: ${s.check}`, look(i), q('Looks right', () => { const c = cur; change(() => delete s.check, c); }));
-    if (over[i]) row('Check', `Slide ${i + 1} has too much text. Split it.`, look(i));
+    if (over[i]) row('Check', s.blocks.some(sizeOf) ? `The text on slide ${i + 1} is too big. Make it smaller or split it.` : `Slide ${i + 1} has too much text. Split it.`, look(i));
     if (!fixed(s) && !tidy(s.blocks).length) row('Check', `Slide ${i + 1} has no text. Fill it in or remove it.`, look(i));
   });
   spelling(row);

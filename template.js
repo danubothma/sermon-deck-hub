@@ -1,6 +1,6 @@
 // A PowerPoint template -> a series the hub can use: reads its fonts, text boxes and colours, guesses what
 // each slide is for, and draws its slides. Everything happens in the browser.
-import { Font, isRef, kid, norm, parseXml, stripText, unzip, walk, zip } from './engine.js?v=9a04d61b72';
+import { Font, isRef, kid, norm, parseXml, stripText, unzip, walk, zip } from './engine.js?v=e6e4636fb4';
 
 const dec = new TextDecoder(), enc = new TextEncoder();
 /** An error whose message is written for the person using the page. */
@@ -240,14 +240,14 @@ export function look(T, G, n) {
   let head = by(G.head)[0], body = by(G.body).filter(b => b !== head)[0];
   if (!head && !body) [head, body] = B.toSorted((a, b) => b.size - a.size);
   const U = [head, body].filter(Boolean);
-  if (!U.length) return { area: [160, 160, 1760, 920], align: 'ctr', valign: 'mid' };
+  if (!U.length) return { area: [160, 160, 1760, 920], align: 'ctr' };
   const x0 = Math.min(...U.map(b => b.x0)), x1 = Math.max(...U.map(b => b.x1)), y0 = Math.min(...U.map(b => b.y0)), y1 = Math.max(...U.map(b => b.y1));
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, wide = x1 - x0, ctr = U.some(b => b.align === 'ctr') || Math.abs(cx - 960) < 12 && wide < 1400 && x0 > 400, mid = Math.abs(cy - 540) < 130;
   const half = Math.max(wide / 2, Math.min(cx, 1920 - cx) - 160), tall = Math.max((y1 - y0) / 2, Math.min(cy, 1080 - cy) - 160);
   const area = [...(ctr ? [cx - half, 0, cx + half] : [x0, 0, wide < 800 ? Math.max(x1, 1700) : x1]), 0];
   [area[1], area[3]] = mid ? [cy - tall, cy + tall] : [y0, Math.max(y1, 1000)];
   const lim = [1920, 1080, 1920, 1080], low = [20, 48, 20, 48];
-  return { head, body, align: ctr ? 'ctr' : 'l', valign: mid ? 'mid' : 'top', area: area.map((v, i) => Math.round(Math.min(lim[i] - 20, Math.max(low[i], v)))) };
+  return { head, body, align: ctr ? 'ctr' : 'l', area: area.map((v, i) => Math.round(Math.min(lim[i] - 20, Math.max(low[i], v)))) };
 }
 
 /** Black or white for a slide without sample words: whichever reads better on the picture behind the text. */
@@ -263,7 +263,7 @@ export function toSeries(T, G, slug) {
   const H = mid('head', 'size', 88), B = mid('body', 'size', 48);
   const U = Object.fromEntries(Object.entries(G.use).filter(([k, u]) => k !== 'cover' && u.slide).map(([k, u]) => {
     const l = look(T, G, u.slide), col = (l.head ?? l.body)?.col ?? ink(T, u.slide, u.area);
-    return [k, { slide: u.slide, area: u.area, align: l.align, valign: l.valign, hs: r(Math.min(100, l.head?.size ?? H)), hc: l.head?.col ?? col, bs: r(Math.min(56, l.body?.size ?? B)), bc: l.body?.col ?? col }];
+    return [k, { slide: u.slide, area: u.area, align: l.align, hs: r(Math.min(100, l.head?.size ?? H)), hc: l.head?.col ?? col, bs: r(Math.min(56, l.body?.size ?? B)), bc: l.body?.col ?? col }];
   }));
   const { point: p, point2: p2, heading: h, scripture: s, statement: t } = U, spc = (k, d) => r(lim(count(all.filter(l => l[k]).map(l => r(l[k].spc / l[k].size, 3))) ?? d, -0.1, 0.3), 3);
   return {
@@ -272,10 +272,10 @@ export function toSeries(T, G, slug) {
     ...(G.week_titles.length && { week_titles: G.week_titles, week_texts: Object.fromEntries(G.week_titles.map(n => [n, T.texts[n].map(b => norm(b.text))])) }),
     ...(G.tail.on && { tail: G.tail.slides }),
     point: [p, p2].filter(Boolean).map(d => ({ slide: d.slide, area: d.area, colour: d.hc, size: d.hs })),
-    heading: [{ slide: h.slide, area: h.area, colour: h.hc, size: h.hs, sub_colour: h.bc, sub_size: h.bs, align: h.align, valign: h.valign }],
+    heading: [{ slide: h.slide, area: h.area, colour: h.hc, size: h.hs, sub_colour: h.bc, sub_size: h.bs }],
     scripture: { slide: s.slide, area: s.area, ref_colour: s.hc, ref_size: r(Math.min(s.hs, s.bs * 1.5, 64)), colour: s.bc, size: s.bs, gap: 36, align: s.align },
     list: { slide: s.slide, area: s.area, letter_colour: s.hc, colour: s.bc, size: s.bs },
-    statement: { slide: t.slide, area: t.area, colour: t.bc, size: t.bs, align: t.align, gap: 30 },
+    statement: { slide: t.slide, area: t.area, colour: t.bc, size: t.bs, gap: 30 },
     fonts: { head: { family: G.head }, body: { family: G.body }, bold: { family: G.body } },
   };
 }
